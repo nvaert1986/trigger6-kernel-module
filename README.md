@@ -5,6 +5,10 @@ MCT "T6 USB Station" chipset, as found in the **StarTech USB32HDES** USB 3.0 to 
 This release reaches about **60 new frames per second at 1920x1080** on the tested
 setup, with a stable USB connection.
 
+[![Support new adapters on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/nvaert1986/goal?g=0)
+Donations buy other USB-to-HDMI adapters, so support for them can be added and tested on the real hardware. See
+[Supporting new adapters](#supporting-new-adapters).
+
 > **1.2.1-beta1 (pre-release): fixes for issues [#2](https://github.com/nvaert1986/trigger6-kernel-module/issues/2),
 > [#3](https://github.com/nvaert1986/trigger6-kernel-module/issues/3) and
 > [#4](https://github.com/nvaert1986/trigger6-kernel-module/issues/4), not yet tested on the adapter.** No read past
@@ -47,9 +51,10 @@ setup, with a stable USB connection.
 10. [Module parameters](#module-parameters)
 11. [Troubleshooting](#troubleshooting)
 12. [Limitations](#limitations)
-13. [Reporting problems and contributing](#reporting-problems-and-contributing)
-14. [Changelog](#changelog)
-15. [Origin, license and credits](#origin-license-and-credits)
+13. [Supporting new adapters](#supporting-new-adapters)
+14. [Reporting problems and contributing](#reporting-problems-and-contributing)
+15. [Changelog](#changelog)
+16. [Origin, license and credits](#origin-license-and-credits)
 
 ---
 
@@ -533,6 +538,21 @@ Set one at load time with `modprobe trigger6 name=value`.
 * Runs on Gentoo (6.18), Debian 13 (6.12) and Arch Linux (7.2), including the udev rule and the systemd user service;
   suspend/resume with the adapter connected tested on Arch Linux. Not tested with KASAN/lockdep kernels.
 * Not tested: recovery from a USB transport fault (step 7, no clean way to cause one).
+
+## Supporting new adapters
+
+This driver supports one adapter, because it was written and tested on the maintainer's own: a driver for a USB display
+adapter can only be made to work reliably with the device on the desk. Every adapter needs its own testing, and other
+chipsets (other MCT models, Trigger 5, and the like) need their own reverse engineering and code.
+
+[![Support new adapters on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/nvaert1986/goal?g=0)
+
+Donations through [Ko-fi](https://ko-fi.com/nvaert1986/goal?g=0) are used to buy other USB-to-HDMI adapters, so
+support for them can be added and tested. The **Sponsor** button at the top of the repository page leads there too.
+
+Would you like your adapter supported? Open an [issue](https://github.com/nvaert1986/trigger6-kernel-module/issues)
+with its brand and model and the line `lsusb` prints for it (the `ID xxxx:xxxx` part identifies the chipset).
+The most requested adapters come first.
 
 ## Reporting problems and contributing
 
