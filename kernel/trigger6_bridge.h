@@ -193,9 +193,11 @@ static int t6_register_nv12_bridge(struct t6_head *head)
  * buffer that already holds the previous picture, only the changed
  * rectangle is copied: the copy runs inside the commit, and a whole
  * 1920x1080 frame (8 MB) per commit made commits miss a vblank tick.
+ * src_w x src_h is the plane's source size (see t6_pack_xrgb8888_tight);
+ * the damage is already clipped to it.
  */
 static bool t6_bridge_export(struct t6_head *head, const void *pixels, u32 stride,
-			     const struct drm_rect *damage)
+			     u32 src_w, u32 src_h, const struct drm_rect *damage)
 {
 	struct t6_device *t6 = head->t6;
 	bool alive;
@@ -224,6 +226,7 @@ static bool t6_bridge_export(struct t6_head *head, const void *pixels, u32 strid
 		ret = 0;
 	} else {
 		ret = t6_pack_xrgb8888_tight(head, pixels, stride,
+					     src_w, src_h,
 					     head->fb_export_buf,
 					     head->tx_buf_size);
 	}

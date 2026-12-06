@@ -6,12 +6,15 @@
 #   rpmbuild -ba --define "_sourcedir $PWD" trigger6.spec
 
 Name:           trigger6
-Version:        1.2.0
+# Upstream's version string: tag, tarball directory and DKMS. A pre-release
+# like 1.2.1-beta1 becomes Version 1.2.1~beta1, which sorts below 1.2.1.
+%global upver 1.2.1-beta1
+Version:        1.2.1~beta1
 Release:        1%{?dist}
 Summary:        Linux DRM driver for MCT Trigger 6 USB to HDMI adapters
 License:        GPL-2.0-only
 URL:            https://github.com/nvaert1986/trigger6-kernel-module
-Source0:        %{url}/archive/refs/tags/v%{version}/trigger6-kernel-module-%{version}.tar.gz
+Source0:        %{url}/archive/refs/tags/v%{upver}/trigger6-kernel-module-%{upver}.tar.gz
 
 BuildRequires:  gcc
 BuildRequires:  systemd-rpm-macros
@@ -51,36 +54,39 @@ A udev rule gives the logged-in user access to the adapter and starts the
 helper as a systemd user service when the adapter appears.
 
 %prep
-%autosetup -n trigger6-kernel-module-%{version}
+%autosetup -n trigger6-kernel-module-%{upver}
 
 %build
 %{__cc} %{optflags} -pthread -o trigger6-fast userspace/trigger6-fast.c -ldl %{build_ldflags}
 
 %install
-install -d %{buildroot}%{_usrsrc}/trigger6-%{version}/kernel
+install -d %{buildroot}%{_usrsrc}/trigger6-%{upver}/kernel
 install -m 0644 kernel/Kbuild kernel/Makefile kernel/*.c kernel/*.h \
-	%{buildroot}%{_usrsrc}/trigger6-%{version}/kernel/
-install -m 0644 dkms.conf LICENSE README.md %{buildroot}%{_usrsrc}/trigger6-%{version}/
+	%{buildroot}%{_usrsrc}/trigger6-%{upver}/kernel/
+install -m 0644 dkms.conf LICENSE README.md %{buildroot}%{_usrsrc}/trigger6-%{upver}/
 install -Dm 0644 packaging/debian13/trigger6.conf %{buildroot}%{_sysconfdir}/modprobe.d/trigger6.conf
 install -Dm 0755 trigger6-fast %{buildroot}%{_bindir}/trigger6-fast
 install -Dm 0644 packaging/debian13/71-trigger6.rules %{buildroot}%{_udevrulesdir}/71-trigger6.rules
 install -Dm 0644 packaging/debian13/trigger6-fast.service %{buildroot}%{_userunitdir}/trigger6-fast.service
+# started at every login too: the udev rule misses an adapter attached before login
+install -d %{buildroot}%{_userunitdir}/default.target.wants
+ln -s ../trigger6-fast.service %{buildroot}%{_userunitdir}/default.target.wants/trigger6-fast.service
 
 %post -n trigger6-dkms
-dkms add -m trigger6 -v %{version} >/dev/null 2>&1 || :
+dkms add -m trigger6 -v %{upver} >/dev/null 2>&1 || :
 for k in /lib/modules/*; do
 	[ -e "$k/build" ] || continue
-	dkms install -m trigger6 -v %{version} -k "${k##*/}" || \
+	dkms install -m trigger6 -v %{upver} -k "${k##*/}" || \
 		echo "trigger6: DKMS build for ${k##*/} failed" >&2
 done
 :
 
 %preun -n trigger6-dkms
-dkms remove -m trigger6 -v %{version} --all >/dev/null 2>&1 || :
+dkms remove -m trigger6 -v %{upver} --all >/dev/null 2>&1 || :
 
 %files -n trigger6-dkms
 %license LICENSE
-%{_usrsrc}/trigger6-%{version}/
+%{_usrsrc}/trigger6-%{upver}/
 %config(noreplace) %{_sysconfdir}/modprobe.d/trigger6.conf
 
 %files -n trigger6-fast
@@ -88,8 +94,12 @@ dkms remove -m trigger6 -v %{version} --all >/dev/null 2>&1 || :
 %{_bindir}/trigger6-fast
 %{_udevrulesdir}/71-trigger6.rules
 %{_userunitdir}/trigger6-fast.service
+%{_userunitdir}/default.target.wants/trigger6-fast.service
 
 %changelog
+* Sun Dec 06 2026 nvaert1986 <25772781+nvaert1986@users.noreply.github.com> - 1.2.1~beta1-1
+- Pre-release 1.2.1-beta1 (fixes untested on the adapter): no read past the framebuffer after a monitor swap on Xorg, helper also started at login, builds on kernel 6.8.
+
 * Tue Nov 10 2026 nvaert1986 <25772781+nvaert1986@users.noreply.github.com> - 1.2.0-1
 - Release 1.2.0: partial updates, USB 2 support, optional vblank timer, rectangle writes in flight.
 

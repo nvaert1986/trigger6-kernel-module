@@ -12,4 +12,8 @@ RestartSec=2
 SuccessExitStatus=3
 
 [Install]
+# Enabled for every login (the packages ship the default.target.wants link): the
+# udev rule only starts it when the adapter appears after login. Without an adapter
+# the condition above makes this a no-op; before the session has access to the
+# device, the helper waits for it.
 WantedBy=default.target

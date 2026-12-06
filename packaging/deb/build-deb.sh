@@ -103,6 +103,9 @@ gcc -O2 -Wall -Wextra -pthread -o "$P/usr/bin/trigger6-fast" "$SRC/userspace/tri
 strip "$P/usr/bin/trigger6-fast"
 install -m 0644 "$SRC/packaging/debian13/71-trigger6.rules" "$P/usr/lib/udev/rules.d/71-trigger6.rules"
 install -m 0644 "$SRC/packaging/debian13/trigger6-fast.service" "$P/usr/lib/systemd/user/trigger6-fast.service"
+# started at every login too: the udev rule misses an adapter attached before login
+mkdir -p "$P/usr/lib/systemd/user/default.target.wants"
+ln -s ../trigger6-fast.service "$P/usr/lib/systemd/user/default.target.wants/trigger6-fast.service"
 docs "$P" trigger6-fast
 
 cat > "$P/DEBIAN/control" <<EOF

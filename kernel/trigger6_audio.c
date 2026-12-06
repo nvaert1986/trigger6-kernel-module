@@ -26,7 +26,11 @@
 #include <linux/hrtimer.h>
 #include <linux/module.h>
 #include <linux/slab.h>
+#ifdef T6_HAVE_LINUX_UNALIGNED
 #include <linux/unaligned.h>
+#else
+#include <asm/unaligned.h>
+#endif
 #include <linux/workqueue.h>
 #include <sound/control.h>
 #include <sound/core.h>

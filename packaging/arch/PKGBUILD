@@ -3,7 +3,10 @@
 
 pkgbase=trigger6
 pkgname=(trigger6-dkms trigger6-fast)
-pkgver=1.2.0
+# pre-release: pkgver 1.2.1beta1 sorts below 1.2.1 (a dot would sort above);
+# _upver is upstream's string for the tag and the tarball directory
+_upver=1.2.1-beta1
+pkgver=1.2.1beta1
 pkgrel=1
 pkgdesc='Linux DRM driver for MCT Trigger 6 USB to HDMI adapters (StarTech USB32HDES)'
 arch=('x86_64')
@@ -12,11 +15,11 @@ license=('GPL-2.0-only')
 # a split PKGBUILD lists the packages' dependencies here too (namcap)
 makedepends=('gcc' 'dkms' 'libyuv')
 options=('!debug')
-source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('b1062a3aba6b1b80ef159869315064dd8f57fde8a5f51cfad09db0100f8196f1')
+source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$_upver.tar.gz")
+sha256sums=('SKIP')
 
 build() {
-	cd "trigger6-kernel-module-$pkgver"
+	cd "trigger6-kernel-module-$_upver"
 	${CC:-cc} $CFLAGS -pthread -o trigger6-fast userspace/trigger6-fast.c -ldl $LDFLAGS
 }
 
@@ -29,11 +32,15 @@ package_trigger6-dkms() {
 		'trigger6-fast: SIMD helper for about 60 frames per second')
 	backup=('etc/modprobe.d/trigger6.conf')
 
-	cd "trigger6-kernel-module-$pkgver"
+	cd "trigger6-kernel-module-$_upver"
+	# Arch's dkms hook reads name and version from /usr/src/<name>-<version>,
+	# split at the last hyphen: a pre-release goes in as $pkgver (1.2.1beta1,
+	# no hyphen), with the same version in its dkms.conf.
 	local dest="$pkgdir/usr/src/trigger6-$pkgver"
 	install -d "$dest/kernel"
 	install -m 0644 kernel/Kbuild kernel/Makefile kernel/*.c kernel/*.h "$dest/kernel/"
 	install -m 0644 dkms.conf LICENSE README.md "$dest/"
+	sed -i "s/^PACKAGE_VERSION=.*/PACKAGE_VERSION=\"$pkgver\"/" "$dest/dkms.conf"
 	install -Dm 0644 packaging/debian13/trigger6.conf "$pkgdir/etc/modprobe.d/trigger6.conf"
 }
 
@@ -42,8 +49,11 @@ package_trigger6-fast() {
 	depends=('glibc' 'libyuv')
 	optdepends=('trigger6-dkms: the kernel driver')
 
-	cd "trigger6-kernel-module-$pkgver"
+	cd "trigger6-kernel-module-$_upver"
 	install -Dm 0755 trigger6-fast "$pkgdir/usr/bin/trigger6-fast"
 	install -Dm 0644 packaging/debian13/71-trigger6.rules "$pkgdir/usr/lib/udev/rules.d/71-trigger6.rules"
 	install -Dm 0644 packaging/debian13/trigger6-fast.service "$pkgdir/usr/lib/systemd/user/trigger6-fast.service"
+	# started at every login too: the udev rule misses an adapter attached before login
+	install -d "$pkgdir/usr/lib/systemd/user/default.target.wants"
+	ln -s ../trigger6-fast.service "$pkgdir/usr/lib/systemd/user/default.target.wants/trigger6-fast.service"
 }

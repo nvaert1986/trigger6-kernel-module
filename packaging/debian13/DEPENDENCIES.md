@@ -1,4 +1,4 @@
-# trigger6 1.2.0 - target: Debian 13 (trixie), kernel 6.12.x LTS
+# trigger6 1.2.1-beta1 - target: Debian 13 (trixie), kernel 6.12.x LTS
 
 ## Package `trigger6-dkms` (kernel module)
 | Dependency | Type | Notes |
@@ -110,3 +110,7 @@ Without the helper the driver falls back to in-kernel conversion (~29 fps).
 ## 1.2.0 - additional checks
 - No new kernel interfaces (one more `atomic64_t` counter). `trigger6-dkms` now recommends `openssl`: DKMS needs it to create its signing key; without it the module stays unsigned and DKMS reports no error.
 - The 1.2.0-beta3 code was run on several machines with the adapter and works. Packages built from the `v1.2.0` tarball and install-tested in a Debian 13 container: see the README's Tested configuration.
+
+## 1.2.1-beta1 - additional checks
+- No new packages and no new kernel interfaces. `kernel/Kbuild` detects `drm_driver.date` (before 6.14); `linux/unaligned.h` falls back to `asm/unaligned.h` (before 6.12).
+- `trigger6-fast` ships `/usr/lib/systemd/user/default.target.wants/trigger6-fast.service`, so the helper also starts at login when the adapter is already attached.

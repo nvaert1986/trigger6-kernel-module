@@ -19,3 +19,11 @@ endif
 ifeq ($(shell grep -A1 -s 'atomic_async_check..struct drm_plane' $(srctree)/include/drm/drm_modeset_helper_vtables.h | grep -c 'bool flip'),0)
 ccflags-y += -DT6_ASYNC_CHECK_NO_FLIP
 endif
+# linux/unaligned.h since 6.12; older kernels have asm/unaligned.h.
+ifneq ($(wildcard $(srctree)/include/linux/unaligned.h),)
+ccflags-y += -DT6_HAVE_LINUX_UNALIGNED
+endif
+# struct drm_driver has a "date" field before 6.14 (read by DRM_IOCTL_VERSION up to 6.10).
+ifneq ($(shell grep -c -s -E '^[[:space:]]+(const )?char \*date;' $(srctree)/include/drm/drm_drv.h),0)
+ccflags-y += -DT6_HAVE_DRM_DRIVER_DATE
+endif

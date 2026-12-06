@@ -34,7 +34,11 @@
 #include <linux/usb.h>
 #include <linux/timer.h>
 #include <linux/poll.h>
+#ifdef T6_HAVE_LINUX_UNALIGNED
 #include <linux/unaligned.h>
+#else
+#include <asm/unaligned.h>
+#endif
 
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_color_mgmt.h>
@@ -1071,15 +1075,35 @@ static const struct attribute_group t6_group = {
 	.attrs = t6_attrs,
 };
 
+/*
+ * Copy head->width x head->height pixels from src. src_w x src_h is what the
+ * framebuffer holds from src on (the plane's source rectangle). The head can
+ * be larger than that until userspace sets a mode: a new monitor gets its own
+ * timing on hotplug, and Xorg keeps the old mode and framebuffer. Copying the
+ * head's size would then read past the end of the framebuffer, so the frame
+ * is skipped instead. Called with tx_lock held, which also guards the size.
+ */
 static int t6_pack_xrgb8888_tight(struct t6_head *head,
 				 const void *src,
 				 u32 src_stride,
+				 u32 src_w, u32 src_h,
 				 u8 *dst,
 				 size_t dst_size)
 {
 	const u8 *src_base = src;
 	u32 row_bytes = head->width * 4;
 	u32 y;
+
+	if ((u32)head->width > src_w || (u32)head->height > src_h) {
+		if (!head->fb_small_logged)
+			dev_info(&head->t6->udev->dev,
+				 "Output %u: picture %ux%u is smaller than the output's %dx%d, skipping frames until a mode set\n",
+				 head->output_idx, src_w, src_h,
+				 head->width, head->height);
+		head->fb_small_logged = true;
+		return -ERANGE;
+	}
+	head->fb_small_logged = false;
 
 	if (!src || !dst || src_stride < row_bytes)
 		return -EINVAL;
@@ -4662,7 +4686,8 @@ static void t6_plane_update_frame(struct drm_plane *plane,
 	/*
 	 * Scan out from the plane's source rectangle, not the framebuffer
 	 * origin. The atomic check keeps src inside the fb and, without
-	 * scaling, the same size as the mode.
+	 * scaling, the same size as the mode. The head's size can differ from
+	 * the mode after a hotplug; the copies below stay inside src.
 	 */
 	src_offset = (size_t)(state->src.y1 >> 16) * fb->pitches[0] +
 		     (size_t)(state->src.x1 >> 16) * fb->format->cpp[0];
@@ -4700,6 +4725,8 @@ static void t6_plane_update_frame(struct drm_plane *plane,
 		if (t6_pack_xrgb8888_tight(head,
 					  export_vaddr,
 					  export_stride,
+					  drm_rect_width(&state->src) >> 16,
+					  drm_rect_height(&state->src) >> 16,
 					  head->tx_back,
 					  head->tx_buf_size)) {
 			mutex_unlock(&head->t6->tx_lock);
@@ -4760,7 +4787,9 @@ static void t6_plane_update_frame(struct drm_plane *plane,
 				damage = (struct drm_rect){ 0, 0, 0, 0 };
 			dmg = &damage;
 		}
-		if (t6_bridge_export(head, vaddr, fb->pitches[0], dmg))
+		if (t6_bridge_export(head, vaddr, fb->pitches[0],
+				     drm_rect_width(&state->src) >> 16,
+				     drm_rect_height(&state->src) >> 16, dmg))
 			return;
 	}
 
@@ -4804,6 +4833,8 @@ static void t6_plane_update_frame(struct drm_plane *plane,
 		ret = t6_pack_xrgb8888_tight(head,
 				   vaddr,
 				   fb->pitches[0],
+				   drm_rect_width(&state->src) >> 16,
+				   drm_rect_height(&state->src) >> 16,
 				   head->tx_back,
 				   head->tx_buf_size);
 		if (!ret)
@@ -5279,6 +5310,10 @@ static const struct drm_driver t6_drm_driver = {
 	.driver_features = DRIVER_MODESET | DRIVER_GEM | DRIVER_ATOMIC,
 	.name = DRIVER_NAME,
 	.desc = DRIVER_DESC,
+#ifdef T6_HAVE_DRM_DRIVER_DATE
+	/* 6.10 and older warn once when DRM_IOCTL_VERSION finds no date */
+	.date = "20261206",
+#endif
 	.major = 1,
 	.minor = 0,
 	.fops = &t6_fops,
@@ -6058,4 +6093,4 @@ MODULE_AUTHOR("Authentra / Ralph Friedman");
 MODULE_DESCRIPTION(DRIVER_DESC);
 MODULE_LICENSE("GPL");
 
-MODULE_VERSION("1.2.0");
+MODULE_VERSION("1.2.1-beta1");

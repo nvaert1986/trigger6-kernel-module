@@ -76,9 +76,18 @@ int main(int argc,char **argv)
  if(!lib){fprintf(stderr,"libyuv missing: %s\n",dlerror());return 1;}
  convert_fn convert=(convert_fn)dlsym(lib,"ARGBToNV12");
  if(!convert){fprintf(stderr,"ARGBToNV12 missing\n");return 1;}
- glob_t devices={0};const char *path=argc>1?argv[1]:NULL;
- if(!path){int g=glob("/dev/trigger6-*-out0-nv12",0,NULL,&devices);if(g==GLOB_NOMATCH||(!g&&!devices.gl_pathc)){fprintf(stderr,"No T6 NV12 device found\n");return EXIT_NO_DEVICE;}if(g||devices.gl_pathc!=1){fprintf(stderr,"Specify exactly one T6 NV12 device\n");return 1;}path=devices.gl_pathv[0];}
- int fd=open(path,O_RDWR|O_CLOEXEC|O_NOFOLLOW);if(fd<0){int e=errno;perror(path);return DEVICE_GONE(e)?EXIT_NO_DEVICE:1;}
+ /* Started at login, the seat user may get access to the device (uaccess ACL) a
+  * moment later, or never in a login without a seat session (SSH). Wait quietly
+  * for access instead of exiting, which would run into systemd's restart limit.
+  * The device is looked up again each second: it may be unplugged or replugged. */
+ glob_t devices={0};const char *arg=argc>1?argv[1]:NULL,*path=arg;int fd=-1,waiting=0;
+ for(;;){
+  if(!arg){globfree(&devices);int g=glob("/dev/trigger6-*-out0-nv12",0,NULL,&devices);if(g==GLOB_NOMATCH||(!g&&!devices.gl_pathc)){fprintf(stderr,"No T6 NV12 device found\n");return EXIT_NO_DEVICE;}if(g||devices.gl_pathc!=1){fprintf(stderr,"Specify exactly one T6 NV12 device\n");return 1;}path=devices.gl_pathv[0];}
+  fd=open(path,O_RDWR|O_CLOEXEC|O_NOFOLLOW);if(fd>=0)break;
+  int e=errno;if(e!=EACCES&&e!=EPERM){perror(path);return DEVICE_GONE(e)?EXIT_NO_DEVICE:1;}
+  if(!waiting){fprintf(stderr,"%s: no access yet, waiting for the seat session\n",path);waiting=1;}
+  sleep(1);
+ }
  struct stat st;if(fstat(fd,&st)||!S_ISCHR(st.st_mode)){fprintf(stderr,"Not a character device\n");return 1;}
  const size_t max_raw=MAX_W*MAX_H*4,max_nv12=MAX_W*MAX_H*3/2;
  uint8_t *in=NULL;

@@ -455,6 +455,8 @@ struct t6_head {
 	/* Damage tracking: last-sent frame for row-level diffing (raw and NV12 heads) */
 	u8 *last_sent_frame;
 	bool last_sent_valid;
+	/* t6_pack_xrgb8888_tight reported a picture smaller than the head (tx_lock) */
+	bool fb_small_logged;
 
 	/* Adaptive JPEG quality: 0 = use global param, else per-head */
 	unsigned int jpeg_adaptive_quality;
