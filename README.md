@@ -6,7 +6,8 @@ This release reaches about **60 new frames per second at 1920x1080** on the test
 setup, with a stable USB connection.
 
 [![Support new adapters on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/nvaert1986/goal?g=0)
-Donations buy other USB-to-HDMI adapters, so support for them can be added and tested on the real hardware. See
+Donations buy other adapters with the MCT Trigger 6 chipset, so support for them can be added and tested on the real
+hardware. See
 [Supporting new adapters](#supporting-new-adapters).
 
 > **1.2.1-beta1 (pre-release): fixes for issues [#2](https://github.com/nvaert1986/trigger6-kernel-module/issues/2),
@@ -542,16 +543,18 @@ Set one at load time with `modprobe trigger6 name=value`.
 ## Supporting new adapters
 
 This driver supports one adapter, because it was written and tested on the maintainer's own: a driver for a USB display
-adapter can only be made to work reliably with the device on the desk. Every adapter needs its own testing, and other
-chipsets (other MCT models, Trigger 5, and the like) need their own reverse engineering and code.
+adapter can only be made to work reliably with the device on the desk. Other adapters with the MCT Trigger 6 chipset,
+sold under other brands and models, can differ in USB ID, firmware and outputs, so each one needs its own testing.
+Only Trigger 6 based adapters are in scope.
 
 [![Support new adapters on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/nvaert1986/goal?g=0)
 
-Donations through [Ko-fi](https://ko-fi.com/nvaert1986/goal?g=0) are used to buy other USB-to-HDMI adapters, so
+Donations through [Ko-fi](https://ko-fi.com/nvaert1986/goal?g=0) are used to buy other Trigger 6 based adapters, so
 support for them can be added and tested. The **Sponsor** button at the top of the repository page leads there too.
 
-Would you like your adapter supported? Open an [issue](https://github.com/nvaert1986/trigger6-kernel-module/issues)
-with its brand and model and the line `lsusb` prints for it (the `ID xxxx:xxxx` part identifies the chipset).
+Would you like your Trigger 6 based adapter supported? Open an
+[issue](https://github.com/nvaert1986/trigger6-kernel-module/issues) with its brand and model and the line `lsusb`
+prints for it (MCT adapters show `ID 0711:xxxx`).
 The most requested adapters come first.
 
 ## Reporting problems and contributing
