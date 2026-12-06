@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Builds, static analysis and tests; the same checks as "make check"
+# (see tests/README.md).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04, kernel 6.8
+            image: ubuntu:24.04
+            setup: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gcc make perl sparse linux-headers-generic
+          - name: Debian 13, kernel 6.12
+            image: debian:13
+            setup: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gcc make perl sparse linux-headers-amd64
+          - name: Arch Linux, newest kernel
+            image: archlinux:latest
+            setup: pacman -Syu --noconfirm --needed gcc make perl sparse linux-headers
+    steps:
+      - name: Install build tools and kernel headers
+        run: ${{ matrix.setup }}
+      - uses: actions/checkout@v4
+      - name: Build with W=1 and sparse
+        run: KSRC=$(ls -d /usr/lib/modules/*/build | head -1) bash tests/check-build.sh
+
+  static:
+    name: static analysis (cppcheck)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq cppcheck
+      - run: bash tests/check-static.sh
+
+  helper:
+    name: helper tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/helper-tests.sh
+
+  kunit:
+    name: KUnit (QEMU, KASAN)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kernel build tools and QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential flex bison bc libelf-dev libssl-dev cpio qemu-system-x86
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Cache the test kernel
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/trigger6-kunit
+          key: kunit-kernel-${{ hashFiles('tests/kunit-vm.config') }}
+      - name: Run the KUnit tests
+        run: bash tests/kunit-vm.sh
+      - name: Keep the VM log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kunit-log
+          path: ~/.cache/trigger6-kunit/last-run.log
+          if-no-files-found: ignore

@@ -27,3 +27,7 @@ endif
 ifneq ($(shell grep -c -s -E '^[[:space:]]+(const )?char \*date;' $(srctree)/include/drm/drm_drv.h),0)
 ccflags-y += -DT6_HAVE_DRM_DRIVER_DATE
 endif
+# KUnit tests (make T6_KUNIT=1, see tests/README.md); the kernel needs CONFIG_KUNIT.
+ifeq ($(T6_KUNIT),1)
+ccflags-y += -DT6_KUNIT
+endif

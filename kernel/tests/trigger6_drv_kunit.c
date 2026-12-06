@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * KUnit tests for the hardware-independent parts of trigger6_drv.c. This
+ * file is included at the end of trigger6_drv.c when the module is built
+ * with T6_KUNIT=1 (see tests/README.md), so it can reach the static
+ * functions. All EDID data here is invented for the tests.
+ */
+#include <kunit/test.h>
+
+/* EDID base block with a valid header, version 1.4 and a fixed checksum. */
+static void t6_test_edid_init(u8 *edid)
+{
+	static const u8 header[8] = { 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00 };
+
+	memset(edid, 0, 128);
+	memcpy(edid, header, sizeof(header));
+	edid[0x12] = 1;
+	edid[0x13] = 4;
+}
+
+static void t6_test_edid_checksum(u8 *edid)
+{
+	u8 sum = 0;
+	int i;
+
+	for (i = 0; i < 127; i++)
+		sum += edid[i];
+	edid[127] = -sum;
+}
+
+/* 1920x1080@60 CEA-861 (VIC 16) detailed timing, +hsync +vsync */
+static const u8 t6_test_dtd_1080p[18] = {
+	0x02, 0x3a, 0x80, 0x18, 0x71, 0x38, 0x2d, 0x40, 0x58,
+	0x2c, 0x45, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1e,
+};
+
+/* 1280x720@60 CEA-861 (VIC 4) detailed timing, +hsync +vsync */
+static const u8 t6_test_dtd_720p[18] = {
+	0x01, 0x1d, 0x00, 0x72, 0x51, 0xd0, 0x1e, 0x20, 0x6e,
+	0x28, 0x55, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1e,
+};
+
+/* 2560x1440@60 reduced blanking: wider than the adapter shows */
+static const u8 t6_test_dtd_1440p[18] = {
+	0x56, 0x5e, 0x00, 0xa0, 0xa0, 0xa0, 0x29, 0x50, 0x30,
+	0x20, 0x35, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1a,
+};
+
+static struct t6_head *t6_test_head(struct kunit *test)
+{
+	struct t6_head *head = kunit_kzalloc(test, sizeof(*head), GFP_KERNEL);
+	struct t6_device *t6 = kunit_kzalloc(test, sizeof(*t6), GFP_KERNEL);
+
+	KUNIT_ASSERT_NOT_NULL(test, head);
+	KUNIT_ASSERT_NOT_NULL(test, t6);
+	t6->udev = kunit_kzalloc(test, sizeof(*t6->udev), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, t6->udev);
+	head->t6 = t6;
+	spin_lock_init(&head->edid_lock);
+	return head;
+}
+
+static void t6_test_blob_u16(struct kunit *test)
+{
+	u8 b[4] = { 0 };
+
+	t6_blob_put_u16(b, 1, 0x1234);
+	KUNIT_EXPECT_EQ(test, b[1], 0x34);
+	KUNIT_EXPECT_EQ(test, b[2], 0x12);
+	KUNIT_EXPECT_EQ(test, t6_blob_u16(b, 1), 0x1234);
+	KUNIT_EXPECT_EQ(test, b[0], 0);
+	KUNIT_EXPECT_EQ(test, b[3], 0);
+}
+
+/*
+ * Bytes 22-23 (FNUM) of a built timing may be one higher than the vendor's
+ * value, which truncates a floating point result; everything else matches.
+ */
+static void t6_test_expect_timing(struct kunit *test, const u8 *built,
+				  const u8 *expected)
+{
+	int fnum = t6_blob_u16(built, 22), want = t6_blob_u16(expected, 22);
+
+	KUNIT_EXPECT_MEMEQ(test, built, expected, 22);
+	KUNIT_EXPECT_MEMEQ(test, built + 24, expected + 24, T6_RES_ENTRY_SIZE - 24);
+	KUNIT_EXPECT_LE(test, abs(fnum - want), 1);
+	KUNIT_EXPECT_TRUE(test, t6_timing_same(built, expected));
+}
+
+static void t6_test_build_timing_builtin(struct kunit *test)
+{
+	u8 b[T6_RES_ENTRY_SIZE];
+
+	KUNIT_ASSERT_TRUE(test, t6_build_timing(b, 148500, 1920, 1080, 2200, 2008,
+						44, 1125, 1084, 5, true, true));
+	t6_test_expect_timing(test, b, t6_mode_1080p);
+	KUNIT_EXPECT_EQ(test, t6_blob_u16(b, 4), 60);
+
+	KUNIT_ASSERT_TRUE(test, t6_build_timing(b, 74250, 1280, 720, 1650, 1390,
+						40, 750, 725, 5, true, true));
+	t6_test_expect_timing(test, b, t6_mode_720p);
+}
+
+static void t6_test_build_timing_rejects(struct kunit *test)
+{
+	u8 b[T6_RES_ENTRY_SIZE];
+
+	KUNIT_EXPECT_FALSE(test, t6_build_timing(b, 24999, 640, 480, 800, 656,
+						 96, 525, 490, 2, false, false));
+	KUNIT_EXPECT_FALSE(test, t6_build_timing(b, 300001, 1920, 1200, 2080,
+						 1968, 32, 1235, 1203, 6, true, false));
+	KUNIT_EXPECT_FALSE(test, t6_build_timing(b, 148500, 1920, 1080, 0, 2008,
+						 44, 1125, 1084, 5, true, true));
+	KUNIT_EXPECT_FALSE(test, t6_build_timing(b, 148500, 1920, 1080, 2200, 2008,
+						 44, 0, 1084, 5, true, true));
+}
+
+static void t6_test_timing_matches_mode(struct kunit *test)
+{
+	struct drm_display_mode mode = { };
+
+	t6_blob_to_mode(t6_mode_1080p, &mode);
+	KUNIT_EXPECT_EQ(test, mode.hdisplay, 1920);
+	KUNIT_EXPECT_EQ(test, mode.vdisplay, 1080);
+	KUNIT_EXPECT_EQ(test, mode.clock, 148500);
+	KUNIT_EXPECT_EQ(test, drm_mode_vrefresh(&mode), 60);
+	KUNIT_EXPECT_TRUE(test, t6_timing_matches_mode(t6_mode_1080p, &mode));
+	KUNIT_EXPECT_FALSE(test, t6_timing_matches_mode(t6_mode_720p, &mode));
+	mode.hsync_start++;
+	KUNIT_EXPECT_FALSE(test, t6_timing_matches_mode(t6_mode_1080p, &mode));
+}
+
+/* Only progressive, separate-sync timings the adapter can show are kept. */
+static void t6_test_edid_timings(struct kunit *test)
+{
+	struct t6_head *head = t6_test_head(test);
+	u8 edid[128], interlaced[18], b[T6_RES_ENTRY_SIZE];
+
+	t6_test_edid_init(edid);
+	memcpy(interlaced, t6_test_dtd_1080p, sizeof(interlaced));
+	interlaced[17] |= 0x80;
+	memcpy(edid + 0x36, t6_test_dtd_1080p, 18);
+	memcpy(edid + 0x36 + 18, interlaced, 18);
+	memcpy(edid + 0x36 + 36, t6_test_dtd_1440p, 18);
+	memcpy(edid + 0x36 + 54, t6_test_dtd_720p, 18);
+	t6_test_edid_checksum(edid);
+
+	t6_build_edid_timings(head, edid);
+	KUNIT_ASSERT_EQ(test, head->edid_timing_count, 2);
+	KUNIT_EXPECT_TRUE(test, head->edid_timing_pref);
+	KUNIT_ASSERT_TRUE(test, t6_build_timing(b, 148500, 1920, 1080, 2200, 2008,
+						44, 1125, 1084, 5, true, true));
+	KUNIT_EXPECT_MEMEQ(test, head->edid_timings[0], b, T6_RES_ENTRY_SIZE);
+	KUNIT_EXPECT_TRUE(test, t6_timing_same(head->edid_timings[1], t6_mode_720p));
+}
+
+/* Preferred only when the first descriptor is a usable timing. */
+static void t6_test_edid_timings_no_pref(struct kunit *test)
+{
+	struct t6_head *head = t6_test_head(test);
+	u8 edid[128];
+
+	t6_test_edid_init(edid);
+	memcpy(edid + 0x36, t6_test_dtd_1440p, 18);
+	memcpy(edid + 0x36 + 18, t6_test_dtd_1080p, 18);
+	t6_test_edid_checksum(edid);
+
+	t6_build_edid_timings(head, edid);
+	KUNIT_EXPECT_EQ(test, head->edid_timing_count, 1);
+	KUNIT_EXPECT_FALSE(test, head->edid_timing_pref);
+}
+
+static void t6_test_edid_base_block_valid(struct kunit *test)
+{
+	u8 edid[128];
+
+	t6_test_edid_init(edid);
+	memcpy(edid + 0x36, t6_test_dtd_1080p, 18);
+	t6_test_edid_checksum(edid);
+	KUNIT_EXPECT_TRUE(test, t6_edid_base_block_valid(edid));
+	edid[0x40] ^= 0x01;
+	KUNIT_EXPECT_FALSE(test, t6_edid_base_block_valid(edid));
+}
+
+static void t6_test_monitor_name(struct kunit *test)
+{
+	static const u8 name[18] = {
+		0x00, 0x00, 0x00, 0xfc, 0x00, 'E', 'x', 'a', 'm', 'p', 'l', 'e',
+		' ', 'M', 'o', 'n', '\n', ' ',
+	};
+	struct t6_head *head = t6_test_head(test);
+
+	t6_test_edid_init(head->edid_data);
+	memcpy(head->edid_data + 0x36, t6_test_dtd_1080p, 18);
+	memcpy(head->edid_data + 0x36 + 18, name, 18);
+	head->edid_len = 128;
+	t6_parse_edid_monitor_name(head);
+	KUNIT_EXPECT_STREQ(test, head->monitor_name, "Example Mon");
+}
+
+/* NV12 picture for a w x h head: Y rows, then one UV row per row pair. */
+static u8 *t6_test_nv12(struct kunit *test, int w, int h)
+{
+	u8 *img = kunit_kzalloc(test, (size_t)ALIGN(w, 16) * h * 3 / 2, GFP_KERNEL);
+
+	KUNIT_ASSERT_NOT_NULL(test, img);
+	return img;
+}
+
+static void t6_test_diff_bands(struct kunit *test)
+{
+	struct t6_head *head = t6_test_head(test);
+	struct t6_band bands[T6_MAX_BANDS];
+	int w = 64, h = 32, pitch = 64;
+	u8 *img, *old;
+
+	head->width = w;
+	head->height = h;
+	img = t6_test_nv12(test, w, h);
+	old = t6_test_nv12(test, w, h);
+
+	KUNIT_EXPECT_EQ(test, t6_diff_bands(head, img, old, bands), 0);
+
+	/* One Y byte in row 3 (row pair 1), column 20 */
+	img[3 * pitch + 20] = 0xff;
+	KUNIT_ASSERT_EQ(test, t6_diff_bands(head, img, old, bands), 1);
+	KUNIT_EXPECT_EQ(test, bands[0].p0, 1);
+	KUNIT_EXPECT_EQ(test, bands[0].p1, 2);
+	KUNIT_EXPECT_EQ(test, bands[0].x0, 16);
+	KUNIT_EXPECT_EQ(test, bands[0].x1, 32);
+	KUNIT_EXPECT_EQ(test, t6_bands_bytes(bands, 1), 3 * 16);
+
+	/* A UV byte of row pair 4, column 50: close enough to merge */
+	img[pitch * h + 4 * pitch + 50] = 0x80;
+	KUNIT_ASSERT_EQ(test, t6_diff_bands(head, img, old, bands), 1);
+	KUNIT_EXPECT_EQ(test, bands[0].p0, 1);
+	KUNIT_EXPECT_EQ(test, bands[0].p1, 5);
+	KUNIT_EXPECT_EQ(test, bands[0].x0, 16);
+	KUNIT_EXPECT_EQ(test, bands[0].x1, 64);
+}
+
+static void t6_test_fill_rect(struct kunit *test)
+{
+	struct t6_head *head = t6_test_head(test);
+	struct t6_band band = { .p0 = 1, .p1 = 2, .x0 = 16, .x1 = 32 };
+	struct t6_rect_header r;
+	int w = 64, h = 8, pitch = 64;
+	u8 *img = t6_test_nv12(test, w, h), d[3 * 16];
+	u32 base = 0x1000 + sizeof(struct t6_flip_header);
+
+	head->width = w;
+	head->height = h;
+	img[2 * pitch + 16] = 1;	/* first Y row of row pair 1 */
+	img[3 * pitch + 31] = 2;	/* second Y row */
+	img[pitch * h + pitch + 16] = 3;	/* its UV row */
+
+	KUNIT_EXPECT_EQ(test, t6_fill_rect(head, 0x1000, img, &band, 1, 1, &r, d),
+			3 * 16);
+	KUNIT_EXPECT_EQ(test, le32_to_cpu(r.signature), T6_SIG_RECT);
+	KUNIT_EXPECT_EQ(test, le32_to_cpu(r.length), 3 * 16);
+	KUNIT_EXPECT_EQ(test, le32_to_cpu(r.y_addr), base + 2 * pitch + 16);
+	KUNIT_EXPECT_EQ(test, le32_to_cpu(r.uv_addr), base + pitch * h + pitch + 16);
+	KUNIT_EXPECT_EQ(test, le16_to_cpu(r.width), 16);
+	KUNIT_EXPECT_EQ(test, le16_to_cpu(r.height), 2);
+	KUNIT_EXPECT_EQ(test, d[0], 1);
+	KUNIT_EXPECT_EQ(test, d[16 + 15], 2);
+	KUNIT_EXPECT_EQ(test, d[32], 3);
+}
+
+/* Framebuffer of w x h XRGB8888 pixels with the given stride, pixel = index */
+static u8 *t6_test_fb(struct kunit *test, int w, int h, u32 stride)
+{
+	u8 *fb = kunit_kmalloc(test, (size_t)stride * h, GFP_KERNEL);
+	int x, y;
+
+	KUNIT_ASSERT_NOT_NULL(test, fb);
+	memset(fb, 0xee, (size_t)stride * h);
+	for (y = 0; y < h; y++)
+		for (x = 0; x < w; x++)
+			*(u32 *)(fb + (size_t)y * stride + x * 4) = y << 16 | x;
+	return fb;
+}
+
+/*
+ * Issue #2: a head larger than the framebuffer (a new monitor adopted its
+ * own timing, Xorg kept the old mode) must not read past its end. The
+ * buffer is allocated to its exact size, so KASAN reports any overrun.
+ */
+static void t6_test_pack_smaller_fb(struct kunit *test)
+{
+	struct t6_head *head = t6_test_head(test);
+	u8 *fb = t6_test_fb(test, 16, 6, 16 * 4);
+	u8 *dst = kunit_kzalloc(test, 16 * 8 * 4, GFP_KERNEL);
+
+	KUNIT_ASSERT_NOT_NULL(test, dst);
+	head->width = 16;
+	head->height = 8;
+	KUNIT_EXPECT_EQ(test, t6_pack_xrgb8888_tight(head, fb, 16 * 4, 16, 6, dst,
+						     16 * 8 * 4), -ERANGE);
+	KUNIT_EXPECT_TRUE(test, head->fb_small_logged);
+	KUNIT_EXPECT_EQ(test, t6_pack_xrgb8888_tight(head, fb, 16 * 4, 12, 8, dst,
+						     16 * 8 * 4), -ERANGE);
+}
+
+static void t6_test_pack_copies(struct kunit *test)
+{
+	struct t6_head *head = t6_test_head(test);
+	u8 *padded = t6_test_fb(test, 16, 8, 20 * 4);
+	u8 *larger = t6_test_fb(test, 32, 10, 32 * 4);
+	u8 *dst = kunit_kzalloc(test, 16 * 8 * 4, GFP_KERNEL);
+	int x, y;
+
+	KUNIT_ASSERT_NOT_NULL(test, dst);
+	head->width = 16;
+	head->height = 8;
+	head->fb_small_logged = true;
+
+	/* Same size, padded stride: rows are packed tightly */
+	KUNIT_ASSERT_EQ(test, t6_pack_xrgb8888_tight(head, padded, 20 * 4, 16, 8,
+						     dst, 16 * 8 * 4), 0);
+	KUNIT_EXPECT_FALSE(test, head->fb_small_logged);
+	for (y = 0; y < 8; y++)
+		for (x = 0; x < 16; x++)
+			KUNIT_EXPECT_EQ(test, *(u32 *)(dst + (y * 16 + x) * 4),
+					(u32)(y << 16 | x));
+
+	/* Larger framebuffer: its top-left corner */
+	memset(dst, 0, 16 * 8 * 4);
+	KUNIT_ASSERT_EQ(test, t6_pack_xrgb8888_tight(head, larger, 32 * 4, 32, 10,
+						     dst, 16 * 8 * 4), 0);
+	KUNIT_EXPECT_EQ(test, *(u32 *)(dst + (7 * 16 + 15) * 4), (u32)(7 << 16 | 15));
+
+	/* Destination too small */
+	KUNIT_EXPECT_EQ(test, t6_pack_xrgb8888_tight(head, padded, 20 * 4, 16, 8,
+						     dst, 16 * 8 * 4 - 1), -E2BIG);
+}
+
+static struct kunit_case t6_drv_test_cases[] = {
+	KUNIT_CASE(t6_test_blob_u16),
+	KUNIT_CASE(t6_test_build_timing_builtin),
+	KUNIT_CASE(t6_test_build_timing_rejects),
+	KUNIT_CASE(t6_test_timing_matches_mode),
+	KUNIT_CASE(t6_test_edid_timings),
+	KUNIT_CASE(t6_test_edid_timings_no_pref),
+	KUNIT_CASE(t6_test_edid_base_block_valid),
+	KUNIT_CASE(t6_test_monitor_name),
+	KUNIT_CASE(t6_test_diff_bands),
+	KUNIT_CASE(t6_test_fill_rect),
+	KUNIT_CASE(t6_test_pack_smaller_fb),
+	KUNIT_CASE(t6_test_pack_copies),
+	{}
+};
+
+static struct kunit_suite t6_drv_test_suite = {
+	.name = "trigger6_drv",
+	.test_cases = t6_drv_test_cases,
+};
+
+kunit_test_suite(t6_drv_test_suite);

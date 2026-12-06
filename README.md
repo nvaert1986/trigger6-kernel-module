@@ -47,8 +47,9 @@ setup, with a stable USB connection.
 10. [Module parameters](#module-parameters)
 11. [Troubleshooting](#troubleshooting)
 12. [Limitations](#limitations)
-13. [Changelog](#changelog)
-14. [Origin, license and credits](#origin-license-and-credits)
+13. [Reporting problems and contributing](#reporting-problems-and-contributing)
+14. [Changelog](#changelog)
+15. [Origin, license and credits](#origin-license-and-credits)
 
 ---
 
@@ -158,7 +159,12 @@ Caveats, stated plainly:
 | `packaging/deb/build-deb.sh` | Builds the Debian packages `trigger6-dkms` and `trigger6-fast`, see [Packages](#packages) |
 | `packaging/rpm/trigger6.spec` | Fedora packages `trigger6-dkms` and `trigger6-fast` |
 | `packaging/arch/PKGBUILD` | Arch Linux packages `trigger6-dkms` and `trigger6-fast` (built for the release page) |
-| `LICENSE` | GPL-2.0-only for the kernel module and the helper; MIT notice for upstream-derived user-space tools |
+| `kernel/tests/` | KUnit tests for the driver logic, built in with `make T6_KUNIT=1` only |
+| `tests/`, `Makefile` | Checks and tests: `make check` (builds with `W=1` and sparse, cppcheck, helper tests, KUnit in a QEMU VM), see [tests/README.md](tests/README.md) |
+| `.github/workflows/ci.yml` | The same checks in GitHub Actions on every push and pull request |
+| `CONTRIBUTING.md`, `SECURITY.md` | How to report bugs, contribute code and report security problems privately |
+| `LICENSE` | The GNU General Public License version 2 (the kernel module and the helper are GPL-2.0-only) |
+| `LICENSES/MIT-mct-t6-linux.txt` | Upstream's MIT notice for user-space files derived from mct-t6-linux |
 
 ## How it works
 
@@ -528,7 +534,31 @@ Set one at load time with `modprobe trigger6 name=value`.
   suspend/resume with the adapter connected tested on Arch Linux. Not tested with KASAN/lockdep kernels.
 * Not tested: recovery from a USB transport fault (step 7, no clean way to cause one).
 
+## Reporting problems and contributing
+
+* **Bugs and feature requests:** [GitHub issues](https://github.com/nvaert1986/trigger6-kernel-module/issues). What to
+  include is listed in [CONTRIBUTING.md](CONTRIBUTING.md).
+* **Security problems:** please report them privately, as described in [SECURITY.md](SECURITY.md), not in a public
+  issue.
+* **Code:** pull requests are welcome; [CONTRIBUTING.md](CONTRIBUTING.md) describes the coding style, the test policy
+  and how to run the tests (`make check`).
+
 ## Changelog
+
+### Unreleased (for 1.2.1)
+
+Project work towards the [OpenSSF Best Practices](https://www.bestpractices.dev/) "passing" level. The driver and
+the helper do not change.
+
+61. **License text:** `LICENSE` now holds the full GNU GPL version 2. Before, it only named the license (the GPL
+    requires its text to come with the code). Upstream's MIT notice for user-space files moved to
+    `LICENSES/MIT-mct-t6-linux.txt`.
+62. **Automated tests:** `make check` builds the module with `W=1` and sparse (also with the KUnit tests), runs
+    cppcheck, tests the helper without an adapter, and runs KUnit suites for the driver logic (timings, EDID, EDID
+    mode limits, partial-update rectangles, the frame copy with the regression test for issue #2) in a QEMU VM with
+    a KASAN kernel. The same checks run in GitHub Actions on every push. See [tests/README.md](tests/README.md).
+63. **Contributing and security:** [CONTRIBUTING.md](CONTRIBUTING.md) (bug reports, coding style, test policy) and
+    [SECURITY.md](SECURITY.md) (private vulnerability reports through GitHub, first response within 14 days).
 
 ### 1.2.1-beta1 (2026-12-06)
 
@@ -1352,8 +1382,8 @@ repository, not to upstream.
 
 ### License
 
-* The kernel driver (`kernel/`) is **GPL-2.0-only**, as in upstream (see `LICENSE`).
-* Upstream's `LICENSE` states that its *userspace* tools are **MIT**, Copyright (c) 2026 Authentra / Ralph Friedman. Keep that notice for any upstream-derived user-space files.
+* The kernel driver (`kernel/`) is **GPL-2.0-only**, as in upstream. `LICENSE` holds the full license text.
+* Upstream's `LICENSE` states that its *userspace* tools are **MIT**, Copyright (c) 2026 Authentra / Ralph Friedman. That notice is kept in `LICENSES/MIT-mct-t6-linux.txt` for any upstream-derived user-space files.
 * `userspace/trigger6-fast.c` (and its copy in `packaging/debian13/`) is new code in this fork and is **GPL-2.0-only**, as its `SPDX-License-Identifier` header states.
 * The helper loads libyuv (BSD-style license) at run time. It is not bundled.
 * The vendor's Windows installer and firmware are not part of this repository and must not be redistributed here.

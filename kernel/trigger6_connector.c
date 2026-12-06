@@ -415,3 +415,7 @@ int t6_connector_init(struct t6_device *t6, struct t6_head *head)
 
 	return 0;
 }
+
+#ifdef T6_KUNIT
+#include "tests/trigger6_connector_kunit.c"
+#endif
