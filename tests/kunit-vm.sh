@@ -102,7 +102,9 @@ for suite in trigger6_drv trigger6_connector; do
 	grep -qE "(^|[] ])ok [0-9]+ $suite$" "$LOG" ||
 		{ echo "!! suite $suite did not pass"; fail=1; }
 done
-if grep -E "not ok |BUG: KASAN|Kernel panic|Oops|WARNING:|Call Trace" "$LOG"; then
+# kernel warnings look like "WARNING: CPU: 0 PID: 1 at ..."; CPU vulnerability
+# notices at boot also contain "WARNING:" and are not failures
+if grep -E "not ok |BUG: KASAN|Kernel panic|Oops|WARNING: CPU:|Call Trace" "$LOG"; then
 	fail=1
 fi
 passed=$(grep -cE "ok [0-9]+ t6_test_" "$LOG" || true)
