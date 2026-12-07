@@ -14,6 +14,7 @@ static int t6_bridge_open(struct inode *inode, struct file *file)
 	struct miscdevice *misc = file->private_data;
 	struct t6_head *head = container_of(misc, struct t6_head, jpeg_miscdev);
 	struct t6_bridge_file *ctx;
+
 	if (atomic_cmpxchg(&head->bridge_open, 0, 1))
 		return -EBUSY;
 	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
@@ -32,6 +33,7 @@ static int t6_bridge_release(struct inode *inode, struct file *file)
 {
 	struct t6_bridge_file *ctx = file->private_data;
 	struct t6_head *head = ctx->head;
+
 	mutex_lock(&head->t6->tx_lock);
 	head->last_sent_valid = false;
 	WRITE_ONCE(head->bridge_waiting, false);
@@ -104,6 +106,7 @@ static ssize_t t6_bridge_write(struct file *file, const char __user *buf,
 	struct t6_bridge_packet packet;
 	u32 width, height, pitch, bytes;
 	int ret, idx;
+
 	if (len < sizeof(packet) || len > sizeof(packet) + head->tx_buf_size)
 		return -EINVAL;
 	if (copy_from_user(&packet, buf, sizeof(packet)))
@@ -175,6 +178,7 @@ static const struct file_operations t6_bridge_fops = {
 static int t6_register_nv12_bridge(struct t6_head *head)
 {
 	int ret;
+
 	snprintf(head->jpeg_dev_name, sizeof(head->jpeg_dev_name),
 		 "trigger6-%03u-%03u-out0-nv12", head->t6->udev->bus->busnum,
 		 head->t6->udev->devnum);
@@ -202,6 +206,7 @@ static bool t6_bridge_export(struct t6_head *head, const void *pixels, u32 strid
 	struct t6_device *t6 = head->t6;
 	bool alive;
 	int ret, idx;
+
 	if (!atomic_read(&head->bridge_open)) {
 		/* nobody copies frames in now: the buffer falls behind */
 		WRITE_ONCE(head->fb_export_valid, false);
@@ -210,9 +215,11 @@ static bool t6_bridge_export(struct t6_head *head, const void *pixels, u32 strid
 	if (!drm_dev_enter(&t6->drm, &idx))
 		return true;
 	mutex_lock(&t6->tx_lock);
+	/* the whole-picture path refuses a picture smaller than the output */
 	if (damage && head->fb_export_valid &&
 	    head->fb_export_width == head->width &&
-	    head->fb_export_height == head->height) {
+	    head->fb_export_height == head->height &&
+	    src_w >= (u32)head->width && src_h >= (u32)head->height) {
 		u32 row = head->width * 4, x0 = damage->x1 * 4;
 		u32 w = (damage->x2 - damage->x1) * 4;
 		int y;

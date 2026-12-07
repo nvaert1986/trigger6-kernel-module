@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # Fedora packages trigger6-dkms (kernel module source for DKMS) and
-# trigger6-fast (helper, udev rule, systemd user service). Build from the
+# trigger6-fast (helper, udev rule, systemd service). Build from the
 # release tarball, for example in a Fedora container:
 #   rpmbuild -ba --define "_sourcedir $PWD" trigger6.spec
 
 Name:           trigger6
 # Upstream's version string: tag, tarball directory and DKMS. A pre-release
 # like 1.2.1-beta1 becomes Version 1.2.1~beta1, which sorts below 1.2.1.
-%global upver 1.2.1-beta1
-Version:        1.2.1~beta1
+%global upver 1.2.1
+Version:        1.2.1
 Release:        1%{?dist}
 Summary:        Linux DRM driver for MCT Trigger 6 USB to HDMI adapters
 License:        GPL-2.0-only
@@ -50,8 +50,8 @@ Recommends:     trigger6-dkms
 %description -n trigger6-fast
 User-space helper that converts the desktop picture to NV12 with libyuv for
 the trigger6 driver (about 60 instead of 29 frames per second at 1920x1080).
-A udev rule gives the logged-in user access to the adapter and starts the
-helper as a systemd user service when the adapter appears.
+A udev rule gives the logged-in user access to the display and starts the
+helper as a sandboxed system service for each adapter, also at boot.
 
 %prep
 %autosetup -n trigger6-kernel-module-%{upver}
@@ -67,10 +67,8 @@ install -m 0644 dkms.conf LICENSE README.md %{buildroot}%{_usrsrc}/trigger6-%{up
 install -Dm 0644 packaging/debian13/trigger6.conf %{buildroot}%{_sysconfdir}/modprobe.d/trigger6.conf
 install -Dm 0755 trigger6-fast %{buildroot}%{_bindir}/trigger6-fast
 install -Dm 0644 packaging/debian13/71-trigger6.rules %{buildroot}%{_udevrulesdir}/71-trigger6.rules
-install -Dm 0644 packaging/debian13/trigger6-fast.service %{buildroot}%{_userunitdir}/trigger6-fast.service
-# started at every login too: the udev rule misses an adapter attached before login
-install -d %{buildroot}%{_userunitdir}/default.target.wants
-ln -s ../trigger6-fast.service %{buildroot}%{_userunitdir}/default.target.wants/trigger6-fast.service
+# a system service, started by the udev rule for each adapter (also at boot)
+install -Dm 0644 packaging/debian13/trigger6-fast@.service %{buildroot}%{_unitdir}/trigger6-fast@.service
 
 %post -n trigger6-dkms
 dkms add -m trigger6 -v %{upver} >/dev/null 2>&1 || :
@@ -82,7 +80,21 @@ done
 :
 
 %preun -n trigger6-dkms
-dkms remove -m trigger6 -v %{upver} --all >/dev/null 2>&1 || :
+# Only on removal: on an upgrade the new package's %post has already run,
+# and with the same version this would remove the module it just built.
+if [ $1 -eq 0 ]; then
+	dkms remove -m trigger6 -v %{upver} --all >/dev/null 2>&1 || :
+fi
+
+%post -n trigger6-fast
+# The rules and units are reloaded by systemd's file triggers; start the
+# helper for an adapter that is attached now.
+if command -v udevadm >/dev/null 2>&1; then
+	for d in /sys/class/misc/trigger6-*; do
+		[ -e "$d" ] && udevadm trigger --action=add "$d" >/dev/null 2>&1 || :
+	done
+fi
+:
 
 %files -n trigger6-dkms
 %license LICENSE
@@ -93,10 +105,12 @@ dkms remove -m trigger6 -v %{upver} --all >/dev/null 2>&1 || :
 %license LICENSE
 %{_bindir}/trigger6-fast
 %{_udevrulesdir}/71-trigger6.rules
-%{_userunitdir}/trigger6-fast.service
-%{_userunitdir}/default.target.wants/trigger6-fast.service
+%{_unitdir}/trigger6-fast@.service
 
 %changelog
+* Mon Dec 07 2026 nvaert1986 <25772781+nvaert1986@users.noreply.github.com> - 1.2.1-1
+- Release 1.2.1: the 1.2.1-beta1 fixes plus review fixes. The helper runs as a sandboxed system service per adapter (the bridge node stays root-only), atomic mode sets are checked, two unplug races closed, %%preun removes the module only on removal.
+
 * Sun Dec 06 2026 nvaert1986 <25772781+nvaert1986@users.noreply.github.com> - 1.2.1~beta1-1
 - Pre-release 1.2.1-beta1 (fixes untested on the adapter): no read past the framebuffer after a monitor swap on Xorg, helper also started at login, builds on kernel 6.8.
 

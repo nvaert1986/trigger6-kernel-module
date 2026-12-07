@@ -22,7 +22,7 @@ pkgname = trigger6-dkms
 	backup = etc/modprobe.d/trigger6.conf
 
 pkgname = trigger6-fast
-	pkgdesc = SIMD NV12 helper, udev rule and systemd user service for the trigger6 USB display driver
+	pkgdesc = SIMD NV12 helper, udev rule and systemd service for the trigger6 USB display driver
 	depends = glibc
 	depends = libyuv
 	optdepends = trigger6-dkms: the kernel driver

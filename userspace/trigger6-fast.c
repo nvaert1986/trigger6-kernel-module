@@ -16,7 +16,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #define MAGIC 0x314e3654u
-/* No adapter, or it was unplugged: the service has RestartPreventExitStatus=3, so systemd does not restart. */
+/* No adapter, or it was unplugged: the service has SuccessExitStatus=3, so systemd does not restart. */
 #define EXIT_NO_DEVICE 3
 #define DEVICE_GONE(e) ((e)==ENODEV||(e)==ENXIO||(e)==ENOENT)
 #define MAX_W 1920u
@@ -76,16 +76,17 @@ int main(int argc,char **argv)
  if(!lib){fprintf(stderr,"libyuv missing: %s\n",dlerror());return 1;}
  convert_fn convert=(convert_fn)dlsym(lib,"ARGBToNV12");
  if(!convert){fprintf(stderr,"ARGBToNV12 missing\n");return 1;}
- /* Started at login, the seat user may get access to the device (uaccess ACL) a
-  * moment later, or never in a login without a seat session (SSH). Wait quietly
-  * for access instead of exiting, which would run into systemd's restart limit.
-  * The device is looked up again each second: it may be unplugged or replugged. */
+ /* Wait quietly while the device may not be opened yet instead of exiting, which
+  * would run into systemd's restart limit: no access yet (EACCES/EPERM, a manual
+  * run before the access is granted), or another helper still has it open (EBUSY,
+  * the old per-user service during an upgrade). The device is looked up again
+  * each second: it may be unplugged or replugged. */
  glob_t devices={0};const char *arg=argc>1?argv[1]:NULL,*path=arg;int fd=-1,waiting=0;
  for(;;){
   if(!arg){globfree(&devices);int g=glob("/dev/trigger6-*-out0-nv12",0,NULL,&devices);if(g==GLOB_NOMATCH||(!g&&!devices.gl_pathc)){fprintf(stderr,"No T6 NV12 device found\n");return EXIT_NO_DEVICE;}if(g||devices.gl_pathc!=1){fprintf(stderr,"Specify exactly one T6 NV12 device\n");return 1;}path=devices.gl_pathv[0];}
   fd=open(path,O_RDWR|O_CLOEXEC|O_NOFOLLOW);if(fd>=0)break;
-  int e=errno;if(e!=EACCES&&e!=EPERM){perror(path);return DEVICE_GONE(e)?EXIT_NO_DEVICE:1;}
-  if(!waiting){fprintf(stderr,"%s: no access yet, waiting for the seat session\n",path);waiting=1;}
+  int e=errno;if(e!=EACCES&&e!=EPERM&&e!=EBUSY){perror(path);return DEVICE_GONE(e)?EXIT_NO_DEVICE:1;}
+  if(!waiting){fprintf(stderr,"%s: %s, waiting\n",path,e==EBUSY?"in use by another helper":"no access yet");waiting=1;}
   sleep(1);
  }
  struct stat st;if(fstat(fd,&st)||!S_ISCHR(st.st_mode)){fprintf(stderr,"Not a character device\n");return 1;}
@@ -118,7 +119,7 @@ int main(int argc,char **argv)
   pthread_mutex_lock(&writer.lock);
   for(int i=0;i<SLOTS;i++)if(!writer.slots[i].state){chosen=i;writer.slots[i].state=1;break;}
   pthread_mutex_unlock(&writer.lock);
-  if(chosen<0)goto pace;
+  if(chosen<0){skipped++;goto pace;}
   uint8_t *out=writer.slots[chosen].data;struct packet *output=(struct packet*)out;
   uint32_t pitch=(w+15u)&~15u;size_t y_size=(size_t)pitch*h,nv12_size=y_size*3/2;
   started=now();

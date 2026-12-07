@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # Build the Debian packages trigger6-dkms (kernel module source for DKMS) and
-# trigger6-fast (helper, udev rule, systemd user service) from a source tree.
+# trigger6-fast (helper, udev rule, systemd service) from a source tree.
 # Needs gcc and dpkg-deb; meant to run on Debian 13, for example:
 #
 #   podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" docker.io/library/debian:13 \
@@ -98,14 +98,12 @@ dpkg-deb --root-owner-group --build "$P" "$OUT/trigger6-dkms_${DEBVER}-${REV}_al
 
 # --- trigger6-fast -----------------------------------------------------------
 P=$WORK/fast
-mkdir -p "$P/usr/bin" "$P/usr/lib/udev/rules.d" "$P/usr/lib/systemd/user" "$P/DEBIAN"
+mkdir -p "$P/usr/bin" "$P/usr/lib/udev/rules.d" "$P/usr/lib/systemd/system" "$P/DEBIAN"
 gcc -O2 -Wall -Wextra -pthread -o "$P/usr/bin/trigger6-fast" "$SRC/userspace/trigger6-fast.c" -ldl
 strip "$P/usr/bin/trigger6-fast"
 install -m 0644 "$SRC/packaging/debian13/71-trigger6.rules" "$P/usr/lib/udev/rules.d/71-trigger6.rules"
-install -m 0644 "$SRC/packaging/debian13/trigger6-fast.service" "$P/usr/lib/systemd/user/trigger6-fast.service"
-# started at every login too: the udev rule misses an adapter attached before login
-mkdir -p "$P/usr/lib/systemd/user/default.target.wants"
-ln -s ../trigger6-fast.service "$P/usr/lib/systemd/user/default.target.wants/trigger6-fast.service"
+# a system service, started by the udev rule for each adapter (also at boot)
+install -m 0644 "$SRC/packaging/debian13/trigger6-fast@.service" "$P/usr/lib/systemd/system/trigger6-fast@.service"
 docs "$P" trigger6-fast
 
 cat > "$P/DEBIAN/control" <<EOF
@@ -121,15 +119,29 @@ Homepage: https://github.com/nvaert1986/trigger6-kernel-module
 Description: SIMD NV12 helper for the trigger6 USB display driver
  User-space helper that converts the desktop picture to NV12 with libyuv for
  the trigger6 driver (about 60 instead of 29 frames per second at 1920x1080).
- A udev rule gives the logged-in user access to the adapter and starts the
- helper as a systemd user service when the adapter appears.
+ A udev rule gives the logged-in user access to the display and starts the
+ helper as a sandboxed system service for each adapter, also at boot.
 EOF
 cat > "$P/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
-if [ "$1" = configure ] && command -v udevadm >/dev/null 2>&1; then
-	udevadm control --reload-rules >/dev/null 2>&1 || true
-	udevadm trigger --subsystem-match=drm --subsystem-match=misc >/dev/null 2>&1 || true
+if [ "$1" = configure ]; then
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload >/dev/null 2>&1 || true
+	fi
+	if command -v udevadm >/dev/null 2>&1; then
+		udevadm control --reload-rules >/dev/null 2>&1 || true
+		# only an adapter that is attached now: its DRM node and bridge node
+		for d in /sys/class/drm/card* /sys/class/misc/trigger6-*; do
+			[ -e "$d" ] || continue
+			case $d in
+			*/card*)
+				[ "$(basename "$(readlink -f "$d/device/driver")")" = trigger6 ] || continue
+				udevadm trigger --action=change "$d" >/dev/null 2>&1 || true ;;
+			*)	udevadm trigger --action=add "$d" >/dev/null 2>&1 || true ;;
+			esac
+		done
+	fi
 fi
 exit 0
 EOF

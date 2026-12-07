@@ -87,12 +87,12 @@ static DEFINE_MUTEX(t6_usb_bus_lock);
 static bool t6_primary_userspace_nv12;
 module_param_named(primary_userspace_nv12, t6_primary_userspace_nv12, bool, 0444);
 MODULE_PARM_DESC(primary_userspace_nv12,
-                 "Expose primary SIMD conversion bridge with kernel fallback");
+		 "Expose primary SIMD conversion bridge with kernel fallback");
 
 static bool t6_primary_nv12;
 module_param_named(primary_nv12, t6_primary_nv12, bool, 0444);
 MODULE_PARM_DESC(primary_nv12,
-                 "Use full-frame NV12 on primary head (4:2:0 colour; default: false)");
+		 "Use full-frame NV12 on primary head (4:2:0 colour; default: false)");
 
 /* Partial updates of the NV12 frames (see t6_send_prepared_nv12). */
 static bool t6_partial_updates = true;
@@ -117,7 +117,7 @@ MODULE_PARM_DESC(vblank_timer,
 static bool t6_primary_partial_updates;
 module_param_named(primary_partial_updates, t6_primary_partial_updates, bool, 0644);
 MODULE_PARM_DESC(primary_partial_updates,
-                 "Experimental primary-head partial VRAM writes (default: false)");
+		 "Experimental primary-head partial VRAM writes (default: false)");
 
 static bool t6_experimental_secondary_raw;
 module_param_named(experimental_secondary_raw,
@@ -980,7 +980,10 @@ static ssize_t t6_metrics_show(struct device *dev,
 	{
 		char line[256];
 
+		/* t6_audio_fini() clears t6->audio under this lock before freeing it */
+		mutex_lock(&t6->drm.mode_config.mutex);
 		t6_audio_metrics(t6, line, sizeof(line));
+		mutex_unlock(&t6->drm.mode_config.mutex);
 		len += sysfs_emit_at(buf, len, "%s\n", line);
 	}
 	return len;
@@ -1044,7 +1047,7 @@ static ssize_t t6_head_enable_store(struct device *dev,
 	if (!drm_dev_enter(&t6->drm, &idx))
 		return -ENODEV;
 
-	/* io_lock, like every other control transfer (ctrl_error_count). */
+	/* io_lock: ordered with mode sets, chip init and reprobe. */
 	mutex_lock(&t6->io_lock);
 	ret = t6_ctrl_out(t6, T6_REQ_MONITOR_CTRL, head->output_idx,
 			  enable, NULL, 0);
@@ -1134,19 +1137,37 @@ static void t6_wake_all_export_waiters(struct t6_device *t6)
 		wake_up_interruptible(&t6_get_head(t6, i)->fb_export_wq);
 }
 
+/*
+ * Unplug, suspend, failed probe. From here on nothing queues frame work
+ * (t6->stopping; resume clears it). A frame worker that checked before may
+ * still re-arm its delayed work or queue another output's work while it
+ * runs, so the frame work of every output is cancelled before and after
+ * the delayed work; otherwise a timer could outlive the workqueue.
+ */
 static void t6_cancel_head_activity(struct t6_device *t6)
 {
 	unsigned int i;
 
+	WRITE_ONCE(t6->stopping, true);
 	for (i = 0; i < T6_OUTPUT_COUNT; i++) {
 		struct t6_head *head = t6_get_head(t6, i);
 
-		timer_delete_sync(&head->keepalive_timer);
 		cancel_delayed_work_sync(&head->boot_keepalive_work);
-		cancel_delayed_work_sync(&head->tx_defer_work);
-		cancel_work_sync(&head->tx_work);
 		cancel_work_sync(&head->cur_work);
 		hrtimer_cancel(&head->vblank_timer);
+	}
+	for (i = 0; i < T6_OUTPUT_COUNT; i++)
+		cancel_work_sync(&t6_get_head(t6, i)->tx_work);
+	for (i = 0; i < T6_OUTPUT_COUNT; i++) {
+		struct t6_head *head = t6_get_head(t6, i);
+
+		cancel_delayed_work_sync(&head->tx_defer_work);
+		timer_delete_sync(&head->keepalive_timer);
+	}
+	for (i = 0; i < T6_OUTPUT_COUNT; i++) {
+		struct t6_head *head = t6_get_head(t6, i);
+
+		cancel_work_sync(&head->tx_work);
 		WRITE_ONCE(head->keepalive_due, false);
 	}
 }
@@ -1306,6 +1327,10 @@ static void t6_parse_edid_monitor_name(struct t6_head *head)
 			else
 				break;
 		}
+		/* It goes to the kernel log: printable ASCII only */
+		for (j = 0; head->monitor_name[j]; j++)
+			if (head->monitor_name[j] < ' ' || head->monitor_name[j] > '~')
+				head->monitor_name[j] = '?';
 		return;
 	}
 }
@@ -1724,7 +1749,7 @@ static void t6_queue_head_tx_work(struct t6_head *head)
 {
 	struct t6_device *t6 = head->t6;
 
-	if (t6->wq)
+	if (t6->wq && !READ_ONCE(t6->stopping))
 		queue_work(t6->wq, &head->tx_work);
 }
 
@@ -1771,7 +1796,7 @@ static void t6_defer_head_activity(struct t6_head *head,
 		atomic64_inc(&t6->metrics.tx_adapter_defers);
 	else if (reason == T6_TX_DEFER_HEAD)
 		atomic64_inc(&head->metrics.pacing_defers);
-	if (t6->wq)
+	if (t6->wq && !READ_ONCE(t6->stopping))
 		mod_delayed_work(t6->wq, &head->tx_defer_work, delay);
 }
 
@@ -1828,6 +1853,19 @@ static void t6_stage_pending_head_locked(struct t6_head *head,
  * ------------------------------------------------------------------
  */
 
+/* A failed control transfer: reset the device after too many in a row. */
+static void t6_ctrl_error(struct t6_device *t6)
+{
+	int n = atomic_inc_return(&t6->ctrl_error_count);
+
+	if (n > T6_CTRL_ERROR_THRESHOLD) {
+		dev_err(&t6->udev->dev,
+			"Wedged: %d consecutive ctrl errors; scheduling USB reset\n",
+			n);
+		usb_queue_reset_device(t6->intf);
+	}
+}
+
 int t6_ctrl_out(struct t6_device *t6, u8 req, u16 val,
 		u16 idx, const void *data, u16 size)
 {
@@ -1844,16 +1882,10 @@ int t6_ctrl_out(struct t6_device *t6, u8 req, u16 val,
 			      val, idx, buf, size,
 			      T6_USB_CTRL_TIMEOUT_MS);
 	kfree(buf);
-	if (ret < 0) {
-		if (++t6->ctrl_error_count > T6_CTRL_ERROR_THRESHOLD) {
-			dev_err(&t6->udev->dev,
-				"Wedged: %u consecutive ctrl errors; scheduling USB reset\n",
-				t6->ctrl_error_count);
-			usb_queue_reset_device(t6->intf);
-		}
-	} else {
-		t6->ctrl_error_count = 0;
-	}
+	if (ret < 0)
+		t6_ctrl_error(t6);
+	else
+		atomic_set(&t6->ctrl_error_count, 0);
 	return ret;
 }
 
@@ -1873,14 +1905,9 @@ int t6_ctrl_in(struct t6_device *t6, u8 req, u16 val,
 			      T6_USB_CTRL_TIMEOUT_MS);
 	if (ret >= 0) {
 		memcpy(data, buf, min_t(int, ret, size));
-		t6->ctrl_error_count = 0;
+		atomic_set(&t6->ctrl_error_count, 0);
 	} else {
-		if (++t6->ctrl_error_count > T6_CTRL_ERROR_THRESHOLD) {
-			dev_err(&t6->udev->dev,
-				"Wedged: %u consecutive ctrl errors; scheduling USB reset\n",
-				t6->ctrl_error_count);
-			usb_queue_reset_device(t6->intf);
-		}
+		t6_ctrl_error(t6);
 	}
 	kfree(buf);
 	return ret;
@@ -2670,6 +2697,10 @@ out:
 	return ret;
 }
 
+/* The largest JPEG t6_send_jpeg_blob() takes: 3 MB with header and padding */
+#define T6_JPEG_MAX_LEN	(3 * 1024 * 1024 - sizeof(struct t6_flip_header) - \
+			 T6_JPEG_PADDING_SIZE)
+
 static int t6_send_jpeg_blob(struct t6_device *t6, struct t6_head *head,
 			     const void *jpg_data,
 			     size_t jpg_len)
@@ -2815,10 +2846,11 @@ static void t6_keepalive_timeout(struct timer_list *t)
 }
 
 /*
- * Boot keepalive: sends cached black frame directly via bulk write,
- * bypassing t6_frame_work and its drm_dev_enter guard.  This keeps
- * the HDMI signal alive during the gap between priming and compositor
- * startup, when drm_dev_enter would fail (DRM not yet registered).
+ * Boot keepalive: sends the cached black frame directly via bulk write,
+ * outside t6_frame_work. This keeps the HDMI signal alive during the gap
+ * between priming and compositor startup, which also covers the time before
+ * the DRM device is registered. It stops once the CRTC is on, and unplug,
+ * suspend and a failed probe cancel it (t6_cancel_head_activity()).
  */
 static void t6_boot_keepalive_fn(struct work_struct *work)
 {
@@ -3552,7 +3584,7 @@ static ssize_t t6_jpeg_misc_write(struct file *file, const char __user *buf,
 
 	if (*ppos != 0)
 		return -ESPIPE;
-	if (!len || len > head->tx_buf_size)
+	if (!len || len > T6_JPEG_MAX_LEN || len > head->tx_buf_size)
 		return -EINVAL;
 	if (!READ_ONCE(head->connected))
 		return -ENODEV;
@@ -3563,7 +3595,7 @@ static ssize_t t6_jpeg_misc_write(struct file *file, const char __user *buf,
 	if (head->transport != T6_HEAD_TRANSPORT_USER_JPEG)
 		return -EOPNOTSUPP;
 
-	jpg_data = memdup_user(buf, len);
+	jpg_data = vmemdup_user(buf, len);
 	if (IS_ERR(jpg_data))
 		return PTR_ERR(jpg_data);
 	send_start_ns = ktime_get_ns();
@@ -4233,8 +4265,7 @@ static void t6_frame_work(struct work_struct *work)
 		if (!ret) {
 			atomic64_inc(&head->metrics.keepalive_sent);
 			t6_arm_keepalive(head);
-		}
-		else {
+		} else {
 			atomic64_inc(&head->metrics.keepalive_errors);
 			t6_head_record_send_error(head, ret, "keepalive");
 		}
@@ -4878,7 +4909,15 @@ static void t6_plane_atomic_update(struct drm_plane *plane,
 				 ktime_get_ns() - start_ns);
 }
 
+/* Atomic mode sets check only this, not the connector's mode_valid. */
+static enum drm_mode_status t6_crtc_mode_valid(struct drm_crtc *crtc,
+					       const struct drm_display_mode *mode)
+{
+	return t6_head_mode_valid(t6_head_from_crtc(crtc), mode);
+}
+
 static const struct drm_crtc_helper_funcs t6_crtc_helper_funcs = {
+	.mode_valid = t6_crtc_mode_valid,
 	.atomic_enable = t6_crtc_atomic_enable,
 	.atomic_disable = t6_crtc_atomic_disable,
 	.atomic_check = t6_crtc_atomic_check,
@@ -5312,7 +5351,7 @@ static const struct drm_driver t6_drm_driver = {
 	.desc = DRIVER_DESC,
 #ifdef T6_HAVE_DRM_DRIVER_DATE
 	/* 6.10 and older warn once when DRM_IOCTL_VERSION finds no date */
-	.date = "20261206",
+	.date = "20261207",
 #endif
 	.major = 1,
 	.minor = 0,
@@ -5358,7 +5397,7 @@ static void t6_int_event(struct t6_device *t6, const u8 *buf, unsigned int len)
 		    READ_ONCE(t6_get_head(t6, 1)->crtc_active))
 			head = t6_get_head(t6, 1);
 		WRITE_ONCE(head->last_done_fence,
-			   le32_to_cpup((const __le32 *)(buf + T6_INT_FENCE_OFFSET)));
+			   get_unaligned_le32(buf + T6_INT_FENCE_OFFSET));
 		atomic64_inc(&head->metrics.flips_done);
 		return;
 	}
@@ -5505,12 +5544,21 @@ static void t6_int_free(struct t6_device *t6)
 static int t6_usb_probe(struct usb_interface *intf,
 			const struct usb_device_id *id)
 {
+	static const u8 bulk_out[] = { T6_EP_BULK_OUT, 0 };
 	struct usb_device *udev = interface_to_usbdev(intf);
 	struct t6_device *t6;
 	struct drm_device *drm;
 	__le32 ram_le;
 	int ret;
 	unsigned int head_idx;
+
+	/* Interface 0 with the bulk OUT endpoint the frames go to (also for new_id) */
+	if (intf->cur_altsetting->desc.bInterfaceNumber != 0 ||
+	    !usb_check_bulk_endpoints(intf, bulk_out)) {
+		dev_info(&intf->dev, "Not a T6 display interface (no bulk OUT 0x%02x)\n",
+			 T6_EP_BULK_OUT);
+		return -ENODEV;
+	}
 
 	t6 = devm_drm_dev_alloc(&intf->dev, &t6_drm_driver,
 				struct t6_device, drm);
@@ -5857,16 +5905,20 @@ static int t6_usb_probe(struct usb_interface *intf,
 		dev_warn(&intf->dev,
 			 "manual_only=1 keeps DRM connectors disconnected and blocks automatic scanout; use this for the safest guarded live probes\n");
 
+	/* Register DRM device */
+	ret = drm_dev_register(drm, 0);
+	if (ret)
+		goto err_buffers;
+
+	/*
+	 * The helper's device nodes come after the DRM device, so a file
+	 * opened on them sees the unplug below if probe fails from here on.
+	 */
 	for (head_idx = 0; head_idx < t6->output_count; head_idx++) {
 		ret = t6_register_jpeg_device(t6_get_head(t6, head_idx));
 		if (ret)
 			goto err_jpeg;
 	}
-
-	/* Register DRM device */
-	ret = drm_dev_register(drm, 0);
-	if (ret)
-		goto err_jpeg;
 	ret = devm_device_add_group(&intf->dev, &t6_group);
 	if (ret)
 		dev_warn(&intf->dev, "Failed to create sysfs group: %d\n", ret);
@@ -5881,6 +5933,8 @@ static int t6_usb_probe(struct usb_interface *intf,
 
 err_jpeg:
 	t6_unregister_jpeg_devices(t6);
+	drm_dev_unplug(drm);
+	t6_wake_all_export_waiters(t6);
 err_buffers:
 	/*
 	 * Do not clean up DRM objects here. drmm_mode_config_init() registers
@@ -6001,8 +6055,9 @@ static int t6_usb_resume(struct usb_interface *intf)
 		return 0;
 
 	/* Clear stale error state from before suspend */
+	WRITE_ONCE(t6->stopping, false);
 	WRITE_ONCE(t6->io_faulted, false);
-	t6->ctrl_error_count = 0;
+	atomic_set(&t6->ctrl_error_count, 0);
 	for (hi = 0; hi < t6->output_count; hi++) {
 		struct t6_head *head = t6_get_head(t6, hi);
 
@@ -6093,7 +6148,7 @@ MODULE_AUTHOR("Authentra / Ralph Friedman");
 MODULE_DESCRIPTION(DRIVER_DESC);
 MODULE_LICENSE("GPL");
 
-MODULE_VERSION("1.2.1-beta1");
+MODULE_VERSION("1.2.1");
 
 #ifdef T6_KUNIT
 #include "tests/trigger6_drv_kunit.c"
