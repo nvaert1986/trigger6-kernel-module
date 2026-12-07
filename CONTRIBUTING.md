@@ -28,8 +28,9 @@ Send a pull request against `main`. Requirements for a change to be accepted:
 * **No warnings:** `make check` (below) builds the module with `W=1` and sparse, and the helper with `-Wall
   -Wextra`, without warnings.
 * **Tests:** see the test policy below.
-* **Supported kernels:** 6.12 LTS and newer. Kernel API differences are detected in `kernel/Kbuild` from the target
-  headers, in the style of the existing checks (no version number comparisons).
+* **Supported kernels:** 6.8 and newer (CI builds against 6.8, 6.12 and the newest kernel). Kernel API differences
+  are detected in `kernel/Kbuild` from the target headers, in the style of the existing checks (no version number
+  comparisons).
 * **One logical change per commit**, with a message that says why the change is made. Mention which hardware you
   tested on (adapter, monitor, distribution, desktop session), or that you could not test on hardware.
 * **No personal data** in code, tests or commit messages: use invented example data.

@@ -15,7 +15,7 @@ hardware. See
 > [#3](https://github.com/nvaert1986/trigger6-kernel-module/issues/3) and
 > [#4](https://github.com/nvaert1986/trigger6-kernel-module/issues/4), which are now confirmed on the adapter. The
 > helper now runs as a sandboxed system service, so no user session can read another session's screen through it;
-> atomic mode sets are checked like the mode list; two unplug races are closed. **1.2.0 remains the stable release;**
+> atomic mode sets are checked like the mode list; two unplug races are closed; kernels from 6.8 on are supported. **1.2.0 remains the stable release;**
 > if 1.2.1-beta2 causes problems, go back to 1.2.0 as described in the [1.2.1-beta1 entry](#121-beta1-2026-12-06),
 > and please report it. Details in the [1.2.1-beta2 entry](#121-beta2-2026-12-07).
 
@@ -34,7 +34,7 @@ hardware. See
 
 > **Status: experimental.** Tested on one adapter model (see
 > [Tested configuration](#tested-configuration)). Version 1.2.0 works on Wayland and Xorg and runs on Gentoo (kernel 6.18),
-> Debian 13 (kernel 6.12) and Arch Linux (kernel 7.2). **On Xorg, unplugging the USB adapter crashes the X server** (a bug in Xorg, reported to
+> Debian 13 (kernel 6.12) and Arch Linux (kernel 7.2); 1.2.1-beta1 also on Ubuntu 24.04 (kernel 6.8). **On Xorg, unplugging the USB adapter crashes the X server** (a bug in Xorg, reported to
 > Debian, see [Limitations](#limitations)); unplugging only the HDMI cable is fine. Use at your own risk.
 
 ---
@@ -290,8 +290,10 @@ These measures were taken, and the long tests then ran without a reset:
 | Build helper | `gcc`, `make` | `gcc`, `make` |
 | Optional | `pahole` (BTF), `libyuv-dev` | |
 
-Supported kernels: 6.12 LTS and newer. Since 1.2.1-beta1 the module also builds on 6.8 (Ubuntu 24.04, reported by a user),
-but kernels before 6.12 are not tested here.
+Supported kernels: **6.8 and newer** (since 1.2.1-beta2; before: 6.12 and newer). Every push is built against
+Ubuntu 24.04 (6.8), Debian 13 (6.12) and the newest Arch Linux kernel, and the driver has run with the adapter on 6.8
+(Ubuntu 24.04), 6.12 (Debian 13), 6.18 (Gentoo) and 7.2 (Arch Linux). The short-lived kernels 6.9 to 6.11 are neither
+built nor tested here; please report a problem with them.
 
 Kernel options required (default on Debian and Arch): `CONFIG_DRM`, `CONFIG_DRM_KMS_HELPER`,
 `CONFIG_DRM_GEM_SHMEM_HELPER`, `CONFIG_USB`. HDMI audio also needs `CONFIG_SND_PCM` (default on desktop kernels);
@@ -634,6 +636,9 @@ Fixes from the code and security review:
     it (`%preun` only on removal). The `.deb` re-triggers only the adapter's own devices on install, and the `.rpm`
     and Arch package start the helper for an adapter attached during the install. GitHub Actions are pinned to
     commit hashes. `kunit-vm.sh` no longer reuses a half-unpacked kernel tree.
+70. **Kernel 6.8 supported.** The supported kernels are now 6.8 and newer (before: 6.12 and newer), which includes
+    Ubuntu 24.04 LTS. CI builds every push against Ubuntu 24.04's 6.8, and 1.2.1-beta1 runs on it with the adapter
+    (issue #4, tested by its reporter).
 
 ### 1.2.1-beta1 (2026-12-06)
 
