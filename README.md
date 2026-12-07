@@ -169,6 +169,8 @@ Caveats, stated plainly:
 | `tests/`, `Makefile` | Checks and tests: `make check` (builds with `W=1` and sparse, cppcheck, helper tests, KUnit in a QEMU VM), see [tests/README.md](tests/README.md) |
 | `.github/workflows/ci.yml` | The same checks in GitHub Actions on every push and pull request |
 | `CONTRIBUTING.md`, `SECURITY.md` | How to report bugs, contribute code and report security problems privately |
+| `GOVERNANCE.md` | Project members, roles and who has access to what |
+| `docs/` | Index of the documentation, the dependency policy and the design and security assessment |
 | `LICENSE` | The GNU General Public License version 2 (the kernel module and the helper are GPL-2.0-only) |
 | `LICENSES/MIT-mct-t6-linux.txt` | Upstream's MIT notice for user-space files derived from mct-t6-linux |
 
@@ -565,6 +567,7 @@ The most requested adapters come first.
   issue.
 * **Code:** pull requests are welcome; [CONTRIBUTING.md](CONTRIBUTING.md) describes the coding style, the test policy
   and how to run the tests (`make check`).
+* **Project members and design:** [GOVERNANCE.md](GOVERNANCE.md), and the documentation index in [docs/](docs/README.md).
 
 ## Changelog
 
@@ -582,6 +585,9 @@ the helper do not change.
     a KASAN kernel. The same checks run in GitHub Actions on every push. See [tests/README.md](tests/README.md).
 63. **Contributing and security:** [CONTRIBUTING.md](CONTRIBUTING.md) (bug reports, coding style, test policy) and
     [SECURITY.md](SECURITY.md) (private vulnerability reports through GitHub, first response within 14 days).
+64. **Governance and design:** [GOVERNANCE.md](GOVERNANCE.md) (members, roles, access to sensitive resources),
+    [docs/dependencies.md](docs/dependencies.md) (how dependencies are selected, obtained and tracked) and
+    [docs/security-assessment.md](docs/security-assessment.md) (actors, trust boundaries, threats and mitigations).
 
 ### 1.2.1-beta1 (2026-12-06)
 
