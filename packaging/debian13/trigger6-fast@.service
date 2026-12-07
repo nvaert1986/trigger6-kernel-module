@@ -1,11 +1,12 @@
 [Unit]
-Description=MCT Trigger 6 SIMD NV12 conversion helper for /dev/%I
+Description=MCT Trigger 6 SIMD NV12 conversion helper for /dev/%i
 Documentation=https://github.com/nvaert1986/trigger6-kernel-module#running-the-fast-helper
 # Started by the udev rule (71-trigger6.rules) when an adapter's bridge node
 # appears, one instance per adapter, also at boot. Nothing to enable.
 
 [Service]
-ExecStart=/usr/bin/trigger6-fast /dev/%I
+# %i, not %I: unescaping turns the dashes of the node name into slashes
+ExecStart=/usr/bin/trigger6-fast /dev/%i
 Restart=on-failure
 RestartSec=2
 # Exit code 3: the adapter was unplugged. That is a normal end: the udev rule
