@@ -8,8 +8,8 @@
 Name:           trigger6
 # Upstream's version string: tag, tarball directory and DKMS. A pre-release
 # like 1.2.1-beta1 becomes Version 1.2.1~beta1, which sorts below 1.2.1.
-%global upver 1.2.1-beta2
-Version:        1.2.1~beta2
+%global upver 1.2.1
+Version:        1.2.1
 Release:        1%{?dist}
 Summary:        Linux DRM driver for MCT Trigger 6 USB to HDMI adapters
 License:        GPL-2.0-only
@@ -108,8 +108,8 @@ fi
 %{_unitdir}/trigger6-fast@.service
 
 %changelog
-* Mon Dec 07 2026 nvaert1986 <25772781+nvaert1986@users.noreply.github.com> - 1.2.1~beta2-1
-- Pre-release 1.2.1-beta2: review fixes. The helper runs as a sandboxed system service per adapter (the bridge node stays root-only), atomic mode sets are checked, two unplug races closed, %%preun removes the module only on removal.
+* Mon Dec 07 2026 nvaert1986 <25772781+nvaert1986@users.noreply.github.com> - 1.2.1-1
+- Release 1.2.1: the 1.2.1-beta1 fixes plus review fixes. The helper runs as a sandboxed system service per adapter (the bridge node stays root-only), atomic mode sets are checked, two unplug races closed, %%preun removes the module only on removal.
 
 * Sun Dec 06 2026 nvaert1986 <25772781+nvaert1986@users.noreply.github.com> - 1.2.1~beta1-1
 - Pre-release 1.2.1-beta1 (fixes untested on the adapter): no read past the framebuffer after a monitor swap on Xorg, helper also started at login, builds on kernel 6.8.

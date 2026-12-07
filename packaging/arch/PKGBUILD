@@ -5,8 +5,8 @@ pkgbase=trigger6
 pkgname=(trigger6-dkms trigger6-fast)
 # pre-release: pkgver 1.2.1beta1 sorts below 1.2.1 (a dot would sort above);
 # _upver is upstream's string for the tag and the tarball directory
-_upver=1.2.1-beta2
-pkgver=1.2.1beta2
+_upver=1.2.1
+pkgver=1.2.1
 pkgrel=1
 pkgdesc='Linux DRM driver for MCT Trigger 6 USB to HDMI adapters (StarTech USB32HDES)'
 arch=('x86_64')

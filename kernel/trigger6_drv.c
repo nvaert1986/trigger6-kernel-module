@@ -6148,7 +6148,7 @@ MODULE_AUTHOR("Authentra / Ralph Friedman");
 MODULE_DESCRIPTION(DRIVER_DESC);
 MODULE_LICENSE("GPL");
 
-MODULE_VERSION("1.2.1-beta2");
+MODULE_VERSION("1.2.1");
 
 #ifdef T6_KUNIT
 #include "tests/trigger6_drv_kunit.c"

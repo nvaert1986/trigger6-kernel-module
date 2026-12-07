@@ -1,4 +1,4 @@
-# MCT Trigger 6 (T6) USB display driver for Linux, release `1.2.1-beta2`
+# MCT Trigger 6 (T6) USB display driver for Linux, release `1.2.1`
 
 An out-of-tree Linux DRM/KMS kernel driver and a small user-space helper for the
 MCT "T6 USB Station" chipset, as found in the **StarTech USB32HDES** USB 3.0 to HDMI adapter.
@@ -10,14 +10,14 @@ Donations buy other adapters with the MCT Trigger 6 chipset, so support for them
 hardware. See
 [Supporting new adapters](#supporting-new-adapters).
 
-> **1.2.1-beta2 (pre-release): fixes from a code and security review**, on top of 1.2.1-beta1's fixes for issues
-> [#2](https://github.com/nvaert1986/trigger6-kernel-module/issues/2),
-> [#3](https://github.com/nvaert1986/trigger6-kernel-module/issues/3) and
-> [#4](https://github.com/nvaert1986/trigger6-kernel-module/issues/4), which are now confirmed on the adapter. The
-> helper now runs as a sandboxed system service, so no user session can read another session's screen through it;
-> atomic mode sets are checked like the mode list; two unplug races are closed; kernels from 6.8 on are supported. **1.2.0 remains the stable release;**
-> if 1.2.1-beta2 causes problems, go back to 1.2.0 as described in the [1.2.1-beta1 entry](#121-beta1-2026-12-06),
-> and please report it. Details in the [1.2.1-beta2 entry](#121-beta2-2026-12-07).
+> **New in 1.2.1: fixes and a safer helper.** The fixes for issues
+> [#2](https://github.com/nvaert1986/trigger6-kernel-module/issues/2) (no read past the framebuffer after a monitor
+> swap on Xorg), [#3](https://github.com/nvaert1986/trigger6-kernel-module/issues/3) (helper not started with the
+> adapter attached at login) and [#4](https://github.com/nvaert1986/trigger6-kernel-module/issues/4) (build on kernel
+> 6.8), confirmed on the adapter, plus the fixes from a code and security review: the helper runs as a sandboxed
+> system service, so no user session can read another session's screen through it; mode sets are checked like the
+> mode list; two unplug races are closed. Kernels from 6.8 on are supported. Details in the
+> [1.2.1 entry](#121-2026-12-07).
 
 > **New in 1.2.0: partial updates and USB 2 support.** Only what changed on screen is sent, as rectangles into
 > the hidden frame buffer followed by a flip, and an unchanged picture is not sent at all. Several rectangle writes
@@ -77,6 +77,7 @@ hardware. See
 | 1.0.3 monitor test | Gentoo, Linux 6.18.59, KDE Plasma (Wayland), seven monitors from three brands: each detected on plug-in, set to its native mode, clean picture, no errors |
 | 1.1.0-beta1 audio test | Gentoo, Linux 6.18.59, KDE Plasma (Wayland), PipeWire: sound card registered, playback through `aplay` and PipeWire, USB transfers checked with usbmon. **Not heard**: no monitor with speakers or audio output available |
 | 1.1.0-beta3 audio test (by ear) | Gentoo, Linux 6.18.59, KDE Plasma (Wayland), PipeWire, iiyama PL2595W (2 x 2 W speakers, OSD Audio Source = HDMI): audio heard, 4532 packets with 0 underruns (`audio_fills=0`), no USB errors; ELD "PL2595W" with LPCM 2 ch 32/44.1/48 kHz 16/20/24 bit, jack plugged; after an HDMI replug during playback the audio came back by itself (engine restarted, still 0 underruns) |
+| 1.2.1 adapter test | Gentoo, Linux 6.18.64, KDE Plasma (Wayland), Secure Boot, Dell P2422H: helper started by udev as a system service, bridge node refused to the desktop user, picture, mode changes, video, HDMI and USB replug (new service instance), screen off and on, no errors; suspend not tested, audio not tested |
 | 1.2.1-beta1 adapter tests | By the reporter of issues #2 to #4: Ubuntu 24.04, kernel 6.8.0-151, Xorg + modesetting, i3: builds with DKMS, no `drm_copy_field` warning, helper starts at login and after an SSH login, monitor swap skips frames and `xrandr --auto` restores the picture. Here: Gentoo, Linux 6.18.64, KDE Plasma (Wayland), Secure Boot: picture, mode changes 1920x1080 / 1280x720, video at 60 Hz commits, HDMI and USB replug, helper started by udev; audio not tested |
 | 1.2.1-beta1 builds | Linux 6.18.64 (`W=1`, no warnings) and the kernel headers of Ubuntu 24.04 (6.8.0-155), Debian 13 (6.12.118) and Arch Linux (7.3.7); not yet run on the adapter |
 | 1.2.0 test | The 1.2.0-beta3 code (1.2.0 adds only a metrics counter): run on several machines with the adapter, works |
@@ -290,7 +291,7 @@ These measures were taken, and the long tests then ran without a reset:
 | Build helper | `gcc`, `make` | `gcc`, `make` |
 | Optional | `pahole` (BTF), `libyuv-dev` | |
 
-Supported kernels: **6.8 and newer** (since 1.2.1-beta2; before: 6.12 and newer). Every push is built against
+Supported kernels: **6.8 and newer** (since 1.2.1; before: 6.12 and newer). Every push is built against
 Ubuntu 24.04 (6.8), Debian 13 (6.12) and the newest Arch Linux kernel, and the driver has run with the adapter on 6.8
 (Ubuntu 24.04), 6.12 (Debian 13), 6.18 (Gentoo) and 7.2 (Arch Linux). The short-lived kernels 6.9 to 6.11 are neither
 built nor tested here; please report a problem with them.
@@ -304,25 +305,24 @@ Secure Boot systems must sign the module or enrol the DKMS key.
 
 Each release has two packages: **`trigger6-dkms`** (the kernel module, built by DKMS for every installed kernel
 with headers, plus `/etc/modprobe.d/trigger6.conf`) and **`trigger6-fast`** (the helper, the udev rule and the
-systemd user service). Install both, then plug in the adapter; the helper starts by itself.
+systemd system service). Install both, then plug in the adapter; the helper starts by itself.
 
-* **Debian 13 / Ubuntu:** download `trigger6-dkms_1.2.0-1_all.deb` and `trigger6-fast_1.2.0-1_amd64.deb` from the
-  [release page](https://github.com/nvaert1986/trigger6-kernel-module/releases/tag/v1.2.0), then
-  `sudo apt install linux-headers-amd64 ./trigger6-dkms_1.2.0-1_all.deb ./trigger6-fast_1.2.0-1_amd64.deb`.
+* **Debian 13 / Ubuntu:** download `trigger6-dkms_1.2.1-1_all.deb` and `trigger6-fast_1.2.1-1_amd64.deb` from the
+  [release page](https://github.com/nvaert1986/trigger6-kernel-module/releases/tag/v1.2.1), then
+  `sudo apt install linux-headers-amd64 ./trigger6-dkms_1.2.1-1_all.deb ./trigger6-fast_1.2.1-1_amd64.deb`
+  (Ubuntu: `linux-headers-generic`).
 * **Fedora:** download the two `.rpm` files from the release page, then
-  `sudo dnf install ./trigger6-dkms-1.2.0-1.fc45.noarch.rpm ./trigger6-fast-1.2.0-1.fc45.x86_64.rpm`.
-* **Arch Linux:** download `trigger6-dkms-1.2.0-1-any.pkg.tar.zst` and `trigger6-fast-1.2.0-1-x86_64.pkg.tar.zst`
+  `sudo dnf install ./trigger6-dkms-1.2.1-1.fc45.noarch.rpm ./trigger6-fast-1.2.1-1.fc45.x86_64.rpm`.
+* **Arch Linux:** download `trigger6-dkms-1.2.1-1-any.pkg.tar.zst` and `trigger6-fast-1.2.1-1-x86_64.pkg.tar.zst`
   from the release page, then `sudo pacman -S linux-headers` (or the headers of your kernel) and
-  `sudo pacman -U ./trigger6-dkms-1.2.0-1-any.pkg.tar.zst ./trigger6-fast-1.2.0-1-x86_64.pkg.tar.zst`. Or build
+  `sudo pacman -U ./trigger6-dkms-1.2.1-1-any.pkg.tar.zst ./trigger6-fast-1.2.1-1-x86_64.pkg.tar.zst`. Or build
   `packaging/arch/PKGBUILD` yourself with `makepkg -si`. There is no AUR package.
 * **Gentoo:** the overlay [trigger6-overlay](https://github.com/nvaert1986/trigger6-overlay), package
   `x11-drivers/trigger6`; see its README.
 
-These are the stable 1.2.0 packages. The pre-release
-[1.2.1-beta2](https://github.com/nvaert1986/trigger6-kernel-module/releases/tag/v1.2.1-beta2) has its own `.deb`,
-`.rpm` and `.pkg.tar.zst` files (version `1.2.1~beta2-1`, shown as `1.2.1.beta2-1` in the file names; Arch:
-`1.2.1beta2-1`), installed the same way; its `trigger6-fast` runs the helper as a system service instead of a user
-service (see [section D](#d-device-permissions-and-autostart-recommended)). The Gentoo overlay stays at 1.2.0.
+Since 1.2.1, `trigger6-fast` runs the helper as a system service instead of a user service (see
+[section D](#d-device-permissions-and-autostart-recommended)); installing it over an older version switches over by
+itself.
 
 With Secure Boot, DKMS signs the module with its own key (`/var/lib/dkms/mok.pub`); enrol it once with
 `mokutil --import /var/lib/dkms/mok.pub`. DKMS needs `openssl` for that (the packages recommend it); without it the
@@ -372,7 +372,7 @@ name shown under `/sys/bus/usb/drivers/trigger6/`) and retry after a second or t
 sudo apt install dkms build-essential linux-headers-amd64 libyuv0   # Debian 13
 sudo pacman -S --needed dkms base-devel linux-headers libyuv        # Arch (linux-lts-headers for the LTS kernel)
 
-VER=1.2.1-beta2
+VER=1.2.1
 sudo mkdir -p /usr/src/trigger6-$VER
 sudo cp -r kernel dkms.conf LICENSE README.md /usr/src/trigger6-$VER/
 sudo dkms add     -m trigger6 -v $VER
@@ -386,7 +386,7 @@ sudo modprobe trigger6
 `dkms.conf` is in the repository root (an identical copy is in `packaging/debian13/`) and is copied along as shown.
 DKMS then rebuilds the module for each newly installed kernel. Remember that matching headers must be installed.
 `trigger6.conf` sets `primary_userspace_nv12=1`, so the module uses the fast helper whenever it runs.
-Check the installed version with `modinfo -F version trigger6` (prints `1.2.1-beta2`).
+Check the installed version with `modinfo -F version trigger6` (prints `1.2.1`).
 
 ### C. Install the helper
 
@@ -400,7 +400,7 @@ The helper loads `libyuv.so.0` (or `libyuv.so`) with `dlopen`, so no development
 
 ### D. Device permissions and autostart (recommended)
 
-The bridge device `/dev/trigger6-<bus>-<dev>-out0-nv12` is created root-only, and since 1.2.1-beta2 it stays that
+The bridge device `/dev/trigger6-<bus>-<dev>-out0-nv12` is created root-only, and since 1.2.1 it stays that
 way: the helper runs as a **system service**, one instance per adapter (`trigger6-fast@<node>.service`), which the
 udev rule starts when the bridge node appears, also at boot. The DRM device gets the logged-in seat user's access as
 before. Install the udev rule and the service from `packaging/debian13/`:
@@ -582,12 +582,13 @@ The most requested adapters come first.
 
 ## Changelog
 
-### 1.2.1-beta2 (2026-12-07)
+### 1.2.1 (2026-12-07)
 
-**Pre-release with the fixes from a code and security review.** 1.2.1-beta1's fixes for #2, #3 and #4 are now
-confirmed on the adapter: by their reporter (Ubuntu 24.04, kernel 6.8, Xorg) and here (Gentoo, kernel 6.18, KDE
-Plasma on Wayland: picture, mode changes, video, HDMI and USB replug). 1.2.0 remains the stable release; going back
-works as described in the [1.2.1-beta1 entry](#121-beta1-2026-12-06).
+**Final release:** 1.2.1-beta1's fixes for issues #2, #3 and #4 (items 58 to 60), confirmed on the adapter by their
+reporter (Ubuntu 24.04, kernel 6.8, Xorg) and here (Gentoo, kernel 6.18, KDE Plasma on Wayland), plus the fixes from
+a code and security review (items 64 to 69). Tested here with the adapter: picture, mode changes, video, HDMI and USB
+replug, screen off and on, the helper service and its access rules. **Not tested: suspend and resume** with the
+adapter attached (the code there changed in item 66); please report how it behaves.
 
 **Upgrading:** the helper is now a system service (item 64). The packages switch over by themselves; a helper still
 running from the old user service keeps the adapter until you log out, and the new service waits for it. Manual
@@ -1439,7 +1440,7 @@ original companion tools goes to the original author. The copyright notice
 * The user-space SIMD bridge (`trigger6_bridge.h`, `trigger6-fast`), the asynchronous two-URB USB path and the removal of per-frame copies.
 * `0.9.0-r9`: review fixes for fault recovery, probe error handling, output switch-off, suspend/resume, mode handling and the helper, plus corrected 1080p timing and volume request data.
 * `1.0.0`: init and mode-set sequence, interrupt endpoint, the adapter's own mode table and sync encoding (see [Changelog](#changelog)).
-* `1.2.1-beta2`: review fixes: helper as a sandboxed system service, atomic mode sets checked, two unplug races closed.
+* `1.2.1`: review fixes: helper as a sandboxed system service, atomic mode sets checked, two unplug races closed, kernel 6.8 supported.
 * `1.2.1-beta1`: no read past the framebuffer after a monitor swap on Xorg, helper also started at login, builds on 6.8.
 * `1.2.0`: final release of the 1.2.0 betas; `export_pixels` metric, `openssl` recommended for DKMS signing.
 * `1.2.0-beta3`: rectangle writes in flight (faster partial updates, mainly on USB 2).
