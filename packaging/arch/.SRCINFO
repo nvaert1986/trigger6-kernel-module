@@ -1,6 +1,6 @@
 pkgbase = trigger6
 	pkgdesc = Linux DRM driver for MCT Trigger 6 USB to HDMI adapters (StarTech USB32HDES)
-	pkgver = 1.2.1beta1
+	pkgver = 1.2.1
 	pkgrel = 1
 	url = https://github.com/nvaert1986/trigger6-kernel-module
 	arch = x86_64
@@ -9,8 +9,8 @@ pkgbase = trigger6
 	makedepends = dkms
 	makedepends = libyuv
 	options = !debug
-	source = trigger6-1.2.1beta1.tar.gz::https://github.com/nvaert1986/trigger6-kernel-module/archive/refs/tags/v1.2.1-beta1.tar.gz
-	sha256sums = e2d547e7e1d6cddee688a80c1fc1f7e22cdbb2cc83062937716113a4888934e9
+	source = trigger6-1.2.1.tar.gz::https://github.com/nvaert1986/trigger6-kernel-module/archive/refs/tags/v1.2.1.tar.gz
+	sha256sums = 32229c418e80b58068e0101aca0f6ff07fafeffdcd338ef800c2fbb08a84854c
 
 pkgname = trigger6-dkms
 	pkgdesc = DRM/KMS driver for MCT Trigger 6 USB to HDMI adapters: display, cursor, gamma, HDMI audio (DKMS)
@@ -23,6 +23,7 @@ pkgname = trigger6-dkms
 
 pkgname = trigger6-fast
 	pkgdesc = SIMD NV12 helper, udev rule and systemd service for the trigger6 USB display driver
+	install = trigger6-fast.install
 	depends = glibc
 	depends = libyuv
 	optdepends = trigger6-dkms: the kernel driver
