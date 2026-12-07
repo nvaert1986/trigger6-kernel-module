@@ -5,8 +5,8 @@ pkgbase=trigger6
 pkgname=(trigger6-dkms trigger6-fast)
 # pre-release: pkgver 1.2.1beta1 sorts below 1.2.1 (a dot would sort above);
 # _upver is upstream's string for the tag and the tarball directory
-_upver=1.2.1-beta1
-pkgver=1.2.1beta1
+_upver=1.2.1-beta2
+pkgver=1.2.1beta2
 pkgrel=1
 pkgdesc='Linux DRM driver for MCT Trigger 6 USB to HDMI adapters (StarTech USB32HDES)'
 arch=('x86_64')
@@ -45,15 +45,14 @@ package_trigger6-dkms() {
 }
 
 package_trigger6-fast() {
-	pkgdesc='SIMD NV12 helper, udev rule and systemd user service for the trigger6 USB display driver'
+	install=trigger6-fast.install
+	pkgdesc='SIMD NV12 helper, udev rule and systemd service for the trigger6 USB display driver'
 	depends=('glibc' 'libyuv')
 	optdepends=('trigger6-dkms: the kernel driver')
 
 	cd "trigger6-kernel-module-$_upver"
 	install -Dm 0755 trigger6-fast "$pkgdir/usr/bin/trigger6-fast"
 	install -Dm 0644 packaging/debian13/71-trigger6.rules "$pkgdir/usr/lib/udev/rules.d/71-trigger6.rules"
-	install -Dm 0644 packaging/debian13/trigger6-fast.service "$pkgdir/usr/lib/systemd/user/trigger6-fast.service"
-	# started at every login too: the udev rule misses an adapter attached before login
-	install -d "$pkgdir/usr/lib/systemd/user/default.target.wants"
-	ln -s ../trigger6-fast.service "$pkgdir/usr/lib/systemd/user/default.target.wants/trigger6-fast.service"
+	# a system service, started by the udev rule for each adapter (also at boot)
+	install -Dm 0644 packaging/debian13/trigger6-fast@.service "$pkgdir/usr/lib/systemd/system/trigger6-fast@.service"
 }

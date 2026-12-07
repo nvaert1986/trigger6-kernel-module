@@ -1,4 +1,4 @@
-# trigger6 1.2.1-beta1 - target: Debian 13 (trixie), kernel 6.12.x LTS
+# trigger6 1.2.1-beta2 - target: Debian 13 (trixie), kernel 6.12.x LTS
 
 ## Package `trigger6-dkms` (kernel module)
 | Dependency | Type | Notes |
@@ -20,7 +20,7 @@ Required kernel options (default on Debian): CONFIG_DRM, CONFIG_DRM_KMS_HELPER, 
 | libc6 (>= 2.34) | Depends | pthread, dlopen in libc |
 | libyuv0 | Depends | Loads `libyuv.so.0` with dlopen; Debian 13: 0.0.1904.20250204 |
 | gcc, make | Build-Depends | Build with `Makefile.helper` |
-| systemd | Recommends | User service `trigger6-fast.service` |
+| systemd | Recommends | System service `trigger6-fast@.service` (since 1.2.1-beta2; before: a user service) |
 Without the helper the driver falls back to in-kernel conversion (~29 fps).
 
 ## Test facts
@@ -114,3 +114,7 @@ Without the helper the driver falls back to in-kernel conversion (~29 fps).
 ## 1.2.1-beta1 - additional checks
 - No new packages and no new kernel interfaces. `kernel/Kbuild` detects `drm_driver.date` (before 6.14); `linux/unaligned.h` falls back to `asm/unaligned.h` (before 6.12).
 - `trigger6-fast` ships `/usr/lib/systemd/user/default.target.wants/trigger6-fast.service`, so the helper also starts at login when the adapter is already attached.
+
+## 1.2.1-beta2 - additional checks
+- No new packages and no new kernel interfaces; `usb_check_bulk_endpoints()` is used at probe (available on every supported kernel, also 6.8).
+- `trigger6-fast` ships the system service `/usr/lib/systemd/system/trigger6-fast@.service` instead of the user service and its `default.target.wants` link. The udev rule starts one instance per adapter, also at boot; the bridge node stays root-only. The postinst re-triggers only the adapter's own devices.

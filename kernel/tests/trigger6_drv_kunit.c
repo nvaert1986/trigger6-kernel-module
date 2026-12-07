@@ -196,6 +196,48 @@ static void t6_test_monitor_name(struct kunit *test)
 	head->edid_len = 128;
 	t6_parse_edid_monitor_name(head);
 	KUNIT_EXPECT_STREQ(test, head->monitor_name, "Example Mon");
+
+	/* control characters inside the name do not reach the kernel log */
+	head->edid_data[0x36 + 18 + 7] = '\n';
+	head->edid_data[0x36 + 18 + 8] = 0x1b;
+	t6_parse_edid_monitor_name(head);
+	KUNIT_EXPECT_STREQ(test, head->monitor_name, "Ex??ple Mon");
+}
+
+/*
+ * The mode check the connector's list and, through the CRTC's mode_valid,
+ * atomic mode sets use: at most 1920x1200 and 60 Hz, even sizes, and a
+ * timing the output can program.
+ */
+static void t6_test_head_mode_valid(struct kunit *test)
+{
+	struct t6_head *head = t6_test_head(test);
+	struct drm_display_mode mode = { }, m;
+
+	t6_blob_to_mode(t6_mode_1080p, &mode);
+	KUNIT_EXPECT_EQ(test, t6_head_mode_valid(head, &mode), MODE_OK);
+	t6_blob_to_mode(t6_mode_720p, &m);
+	KUNIT_EXPECT_EQ(test, t6_head_mode_valid(head, &m), MODE_OK);
+
+	m = mode;
+	m.hdisplay = 2560;		/* wider than the buffers */
+	KUNIT_EXPECT_NE(test, t6_head_mode_valid(head, &m), MODE_OK);
+	m = mode;
+	m.vdisplay = 1440;		/* taller than the buffers */
+	KUNIT_EXPECT_NE(test, t6_head_mode_valid(head, &m), MODE_OK);
+	m = mode;
+	m.clock = mode.clock * 75 / 60;	/* 75 Hz */
+	KUNIT_EXPECT_EQ(test, drm_mode_vrefresh(&m), 75);
+	KUNIT_EXPECT_NE(test, t6_head_mode_valid(head, &m), MODE_OK);
+	m = mode;
+	m.hdisplay = 1919;		/* odd width: no NV12 */
+	KUNIT_EXPECT_NE(test, t6_head_mode_valid(head, &m), MODE_OK);
+	m = mode;
+	m.vdisplay = 1079;		/* odd height: no NV12 */
+	KUNIT_EXPECT_NE(test, t6_head_mode_valid(head, &m), MODE_OK);
+	m = mode;
+	m.hdisplay = 1912;		/* no timing for this size */
+	KUNIT_EXPECT_NE(test, t6_head_mode_valid(head, &m), MODE_OK);
 }
 
 /* NV12 picture for a w x h head: Y rows, then one UV row per row pair. */
@@ -344,6 +386,7 @@ static struct kunit_case t6_drv_test_cases[] = {
 	KUNIT_CASE(t6_test_edid_timings_no_pref),
 	KUNIT_CASE(t6_test_edid_base_block_valid),
 	KUNIT_CASE(t6_test_monitor_name),
+	KUNIT_CASE(t6_test_head_mode_valid),
 	KUNIT_CASE(t6_test_diff_bands),
 	KUNIT_CASE(t6_test_fill_rect),
 	KUNIT_CASE(t6_test_pack_smaller_fb),

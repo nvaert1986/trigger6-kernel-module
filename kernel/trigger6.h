@@ -517,6 +517,7 @@ struct t6_device {
 	bool int_running;
 	unsigned int int_consecutive_errors;
 	bool probed;			/* probe finished: reprobe may run */
+	bool stopping;			/* unplug or suspend: queue no frame work */
 	atomic64_t int_events;
 	atomic64_t int_hotplug;
 	atomic64_t int_wake;
@@ -545,7 +546,8 @@ struct t6_device {
 	bool manual_only;
 	bool io_faulted;
 	int io_last_error;
-	u32 ctrl_error_count;
+	/* control transfers run under io_lock and under cur_io_lock */
+	atomic_t ctrl_error_count;
 
 	/* Pre-allocated USB bulk transfer chunk buffer */
 	u8 *bulk_chunk;
@@ -641,6 +643,8 @@ bool t6_head_find_timing(struct t6_head *head,
 
 /* connector */
 int t6_connector_init(struct t6_device *t6, struct t6_head *head);
+enum drm_mode_status t6_head_mode_valid(struct t6_head *head,
+					const struct drm_display_mode *mode);
 
 /* USB helpers in trigger6_drv.c, also used by trigger6_audio.c */
 int t6_ctrl_out(struct t6_device *t6, u8 req, u16 val, u16 idx,

@@ -1,0 +1,12 @@
+# pacman's hooks reload the udev rules and systemd units; start the helper
+# for an adapter that is attached now.
+post_install() {
+	for d in /sys/class/misc/trigger6-*; do
+		[ -e "$d" ] && udevadm trigger --action=add "$d" >/dev/null 2>&1
+	done
+	return 0
+}
+
+post_upgrade() {
+	post_install
+}

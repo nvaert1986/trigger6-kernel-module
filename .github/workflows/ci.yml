@@ -31,7 +31,7 @@ jobs:
     steps:
       - name: Install build tools and kernel headers
         run: ${{ matrix.setup }}
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build with W=1 and sparse
         run: KSRC=$(ls -d /usr/lib/modules/*/build | head -1) bash tests/check-build.sh
 
@@ -39,7 +39,7 @@ jobs:
     name: static analysis (cppcheck)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq cppcheck
       - run: bash tests/check-static.sh
 
@@ -47,14 +47,14 @@ jobs:
     name: helper tests
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: bash tests/helper-tests.sh
 
   kunit:
     name: KUnit (QEMU, KASAN)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install kernel build tools and QEMU
         run: |
           sudo apt-get update -qq
@@ -65,7 +65,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Cache the test kernel
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/trigger6-kunit
           key: kunit-kernel-${{ hashFiles('tests/kunit-vm.config') }}
@@ -73,7 +73,7 @@ jobs:
         run: bash tests/kunit-vm.sh
       - name: Keep the VM log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: kunit-log
           path: ~/.cache/trigger6-kunit/last-run.log

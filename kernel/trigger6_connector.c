@@ -18,8 +18,8 @@
 #include "trigger6.h"
 
 /*
- * Always return connected. Verified at probe time.
- * No USB calls -- DRM polls this from contexts where USB deadlocks.
+ * The connection state the probe and reprobe work last read from the
+ * adapter. No USB calls: DRM polls this from contexts where USB deadlocks.
  */
 static enum drm_connector_status
 t6_connector_detect(struct drm_connector *connector, bool force)
@@ -33,14 +33,6 @@ t6_connector_detect(struct drm_connector *connector, bool force)
 	return connected ?
 		connector_status_connected : connector_status_disconnected;
 }
-
-/*
- * Return a single mode matching the T6 chip's init timing.
- * No USB calls. No EDID parsing. Just a CVT mode.
- */
-static enum drm_mode_status
-t6_connector_mode_valid_common(struct t6_head *head,
-			       const struct drm_display_mode *mode);
 
 /*
  * What the monitor says it can show, from the EDID base block (the only
@@ -276,7 +268,7 @@ again:
 		if (!mode)
 			continue;
 		t6_blob_to_mode(blob, mode);
-		if (t6_connector_mode_valid_common(head, mode) != MODE_OK ||
+		if (t6_head_mode_valid(head, mode) != MODE_OK ||
 		    (filter && !t6_edid_limits_allow(&lim, mode))) {
 			drm_mode_destroy(connector->dev, mode);
 			continue;
@@ -298,7 +290,7 @@ again:
 			continue;
 		t6_blob_to_mode(et[j], mode);
 		if (t6_static_timing_exists(head, mode) ||
-		    t6_connector_mode_valid_common(head, mode) != MODE_OK ||
+		    t6_head_mode_valid(head, mode) != MODE_OK ||
 		    (filter && !t6_edid_limits_allow(&lim, mode))) {
 			drm_mode_destroy(connector->dev, mode);
 			continue;
@@ -323,17 +315,21 @@ again:
  * built-in timing blob, an entry in the output's device mode table or a
  * timing built from the monitor's EDID (t6_head_find_timing). Reject
  * anything else (including user-added modes) to prevent sending timing
- * data the T6 chip can't handle.
+ * data the T6 chip can't handle. Used for the connector's mode list and,
+ * through the CRTC's mode_valid, for atomic mode sets, which do not call
+ * the connector's mode_valid.
  */
-static enum drm_mode_status
-t6_connector_mode_valid_common(struct t6_head *head,
-			       const struct drm_display_mode *mode)
+enum drm_mode_status t6_head_mode_valid(struct t6_head *head,
+					const struct drm_display_mode *mode)
 {
 	u8 timing[T6_RES_ENTRY_SIZE];
 
 	/* The adapter is specified for at most 60 Hz; its table also lists 75 Hz. */
 	if (mode->hdisplay > T6_MAX_WIDTH || mode->vdisplay > T6_MAX_HEIGHT ||
 	    drm_mode_vrefresh(mode) > 60)
+		return MODE_BAD;
+	/* NV12 halves both sizes: the conversion and the helper need even ones */
+	if ((mode->hdisplay & 1) || (mode->vdisplay & 1))
 		return MODE_BAD;
 	/* USB 2: no mode wider than 2048 pixels, as the vendor driver */
 	if (head->t6->usb2 && mode->hdisplay > T6_HS_MAX_WIDTH)
@@ -349,7 +345,7 @@ static enum drm_mode_status
 t6_connector_mode_valid_mutable(struct drm_connector *connector,
 				struct drm_display_mode *mode)
 {
-	return t6_connector_mode_valid_common(t6_head_from_connector(connector),
+	return t6_head_mode_valid(t6_head_from_connector(connector),
 					      mode);
 }
 
@@ -357,7 +353,7 @@ static enum drm_mode_status
 t6_connector_mode_valid_const(struct drm_connector *connector,
 			      const struct drm_display_mode *mode)
 {
-	return t6_connector_mode_valid_common(t6_head_from_connector(connector),
+	return t6_head_mode_valid(t6_head_from_connector(connector),
 					      mode);
 }
 

@@ -11,7 +11,7 @@ searchable record of reports and answers. For a bug, please include:
 * the driver version (`modinfo -F version trigger6`), kernel (`uname -r`) and distribution;
 * the adapter (`lsusb | grep 0711`), the monitor, and the USB port (USB 3 or USB 2);
 * the desktop session (Wayland or Xorg, which desktop) and whether `trigger6-fast` runs
-  (`systemctl --user status trigger6-fast`);
+  (`systemctl status 'trigger6-fast@*'`; 1.2.1-beta1 and older: `systemctl --user status trigger6-fast`);
 * what you did, what you expected and what happened, and the driver's kernel log lines
   (`dmesg | grep -i trigger6`).
 

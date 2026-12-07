@@ -42,7 +42,7 @@ else
 	"$WORK/trigger6-fast" "$WORK/dev2" > "$WORK/2.log" 2>&1 & pid=$!
 	sleep 1.5; rm -f "$WORK/dev2"
 	set +e; wait $pid; rc=$?; set -e
-	check "waits for access, ends when the device goes" 3 $rc "$WORK/2.log" "waiting for the seat session"
+	check "waits for access, ends when the device goes" 3 $rc "$WORK/2.log" "no access yet, waiting"
 
 	# 3. Access arrives while waiting: it carries on (and stops at the
 	#    character device check, since this is a regular file)
@@ -57,7 +57,7 @@ else
 	"$WORK/trigger6-fast" "$WORK/dev4" > "$WORK/4.log" 2>&1 & pid=$!
 	sleep 1.2; kill -TERM $pid
 	set +e; wait $pid; rc=$?; set -e
-	check "SIGTERM while waiting" 143 $rc "$WORK/4.log" "waiting for the seat session"
+	check "SIGTERM while waiting" 143 $rc "$WORK/4.log" "no access yet, waiting"
 fi
 
 # 5. A regular file with access is refused

@@ -21,7 +21,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 # The kernel version and its SHA-256 are pinned in kunit-vm.config.
-read -r KV KSHA < <(sed -n 's/^# kernel: \([^ ]*\) sha256 \([0-9a-f]*\)$/\1 \2/p' "$HERE/kunit-vm.config")
+read -r KV KSHA < <(sed -n 's/^# kernel: \([^ ]*\) sha256 \([0-9a-f]*\)$/\1 \2/p' "$HERE/kunit-vm.config") || true
 [ -n "$KV" ] && [ -n "$KSHA" ] || { echo "no '# kernel:' line in kunit-vm.config"; exit 1; }
 KURL=https://cdn.kernel.org/pub/linux/kernel/v${KV%%.*}.x/linux-$KV.tar.xz
 SRC=$(dirname "$HERE")
@@ -40,8 +40,13 @@ if [ "$(cat "$BUILD/.t6-stamp" 2>/dev/null)" != "$STAMP" ]; then
 		echo ">> downloading linux-$KV"
 		curl -sSfL -o "$CACHE/linux-$KV.tar.xz" "$KURL"
 		echo "$KSHA  $CACHE/linux-$KV.tar.xz" | sha256sum -c --quiet
-		tar -xJf "$CACHE/linux-$KV.tar.xz" -C "$CACHE"
-		rm -f "$CACHE/linux-$KV.tar.xz"
+		# unpack next to it and move it in place: an interrupted unpack
+		# leaves no half tree that a later run would take for complete
+		rm -rf "$CACHE/.unpack"
+		mkdir "$CACHE/.unpack"
+		tar -xJf "$CACHE/linux-$KV.tar.xz" -C "$CACHE/.unpack"
+		mv "$CACHE/.unpack/linux-$KV" "$TREE"
+		rm -rf "$CACHE/.unpack" "$CACHE/linux-$KV.tar.xz"
 	fi
 	echo ">> building linux-$KV with KUnit and KASAN (once; takes a while)"
 	rm -rf "$BUILD"

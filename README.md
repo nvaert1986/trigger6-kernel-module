@@ -1,4 +1,4 @@
-# MCT Trigger 6 (T6) USB display driver for Linux, release `1.2.1-beta1`
+# MCT Trigger 6 (T6) USB display driver for Linux, release `1.2.1-beta2`
 
 An out-of-tree Linux DRM/KMS kernel driver and a small user-space helper for the
 MCT "T6 USB Station" chipset, as found in the **StarTech USB32HDES** USB 3.0 to HDMI adapter.
@@ -10,13 +10,14 @@ Donations buy other adapters with the MCT Trigger 6 chipset, so support for them
 hardware. See
 [Supporting new adapters](#supporting-new-adapters).
 
-> **1.2.1-beta1 (pre-release): fixes for issues [#2](https://github.com/nvaert1986/trigger6-kernel-module/issues/2),
+> **1.2.1-beta2 (pre-release): fixes from a code and security review**, on top of 1.2.1-beta1's fixes for issues
+> [#2](https://github.com/nvaert1986/trigger6-kernel-module/issues/2),
 > [#3](https://github.com/nvaert1986/trigger6-kernel-module/issues/3) and
-> [#4](https://github.com/nvaert1986/trigger6-kernel-module/issues/4), not yet tested on the adapter.** No read past
-> the framebuffer after a monitor swap on Xorg, the helper also starts when the adapter is attached at login, and the
-> module builds on kernel 6.8. The fixes should work, but they have only been built and checked, not run on the
-> adapter. **1.2.0 remains the stable release;** if 1.2.1-beta1 causes problems, go back to 1.2.0 as described in the
-> [1.2.1-beta1 entry](#121-beta1-2026-12-06), and please report it.
+> [#4](https://github.com/nvaert1986/trigger6-kernel-module/issues/4), which are now confirmed on the adapter. The
+> helper now runs as a sandboxed system service, so no user session can read another session's screen through it;
+> atomic mode sets are checked like the mode list; two unplug races are closed. **1.2.0 remains the stable release;**
+> if 1.2.1-beta2 causes problems, go back to 1.2.0 as described in the [1.2.1-beta1 entry](#121-beta1-2026-12-06),
+> and please report it. Details in the [1.2.1-beta2 entry](#121-beta2-2026-12-07).
 
 > **New in 1.2.0: partial updates and USB 2 support.** Only what changed on screen is sent, as rectangles into
 > the hidden frame buffer followed by a flip, and an unchanged picture is not sent at all. Several rectangle writes
@@ -76,6 +77,7 @@ hardware. See
 | 1.0.3 monitor test | Gentoo, Linux 6.18.59, KDE Plasma (Wayland), seven monitors from three brands: each detected on plug-in, set to its native mode, clean picture, no errors |
 | 1.1.0-beta1 audio test | Gentoo, Linux 6.18.59, KDE Plasma (Wayland), PipeWire: sound card registered, playback through `aplay` and PipeWire, USB transfers checked with usbmon. **Not heard**: no monitor with speakers or audio output available |
 | 1.1.0-beta3 audio test (by ear) | Gentoo, Linux 6.18.59, KDE Plasma (Wayland), PipeWire, iiyama PL2595W (2 x 2 W speakers, OSD Audio Source = HDMI): audio heard, 4532 packets with 0 underruns (`audio_fills=0`), no USB errors; ELD "PL2595W" with LPCM 2 ch 32/44.1/48 kHz 16/20/24 bit, jack plugged; after an HDMI replug during playback the audio came back by itself (engine restarted, still 0 underruns) |
+| 1.2.1-beta1 adapter tests | By the reporter of issues #2 to #4: Ubuntu 24.04, kernel 6.8.0-151, Xorg + modesetting, i3: builds with DKMS, no `drm_copy_field` warning, helper starts at login and after an SSH login, monitor swap skips frames and `xrandr --auto` restores the picture. Here: Gentoo, Linux 6.18.64, KDE Plasma (Wayland), Secure Boot: picture, mode changes 1920x1080 / 1280x720, video at 60 Hz commits, HDMI and USB replug, helper started by udev; audio not tested |
 | 1.2.1-beta1 builds | Linux 6.18.64 (`W=1`, no warnings) and the kernel headers of Ubuntu 24.04 (6.8.0-155), Debian 13 (6.12.118) and Arch Linux (7.3.7); not yet run on the adapter |
 | 1.2.0 test | The 1.2.0-beta3 code (1.2.0 adds only a metrics counter): run on several machines with the adapter, works |
 | 1.2.0 packages | Built from the release tarball and install-tested in containers: Debian 13 (`.deb`, DKMS build for 6.12.116, signed), Fedora 45 (`.rpm`, DKMS build for 7.3.3, signed), Arch Linux (`.pkg.tar.zst`, DKMS build for 7.2.15, signed); the helper starts, and removing the packages removes the module |
@@ -156,8 +158,8 @@ Caveats, stated plainly:
 | `kernel/` | The DRM/KMS kernel module `trigger6.ko` (sources, `Makefile`, `Kbuild`); `trigger6_audio.c` is the HDMI audio sound card |
 | `userspace/trigger6-fast.c` | The user-space SIMD helper `trigger6-fast` (NV12 conversion with libyuv), see [section C](#c-install-the-helper) |
 | `dkms.conf` | DKMS configuration, see [section B](#b-permanent-install-with-dkms-debian-13--ubuntu--arch) |
-| `packaging/debian13/trigger6-fast.service` | systemd **user** service that runs the helper, see [section D](#d-device-permissions-and-autostart-recommended) |
-| `packaging/debian13/71-trigger6.rules` | udev rule: gives the logged-in user access to the adapter and starts the helper service when its device appears |
+| `packaging/debian13/trigger6-fast@.service` | systemd **system** service (one instance per adapter, sandboxed) that runs the helper, see [section D](#d-device-permissions-and-autostart-recommended) |
+| `packaging/debian13/71-trigger6.rules` | udev rule: gives the logged-in user access to the display and starts the helper service when the adapter appears |
 | `packaging/debian13/trigger6.conf` | modprobe options file (`primary_userspace_nv12=1`) for `/etc/modprobe.d/` |
 | `packaging/debian13/Makefile.helper` | Makefile for building the helper |
 | `packaging/debian13/trigger6-fast.c`, `dkms.conf` | Identical copies of the helper source and `dkms.conf`, so the folder is a complete packaging input |
@@ -315,9 +317,10 @@ systemd user service). Install both, then plug in the adapter; the helper starts
   `x11-drivers/trigger6`; see its README.
 
 These are the stable 1.2.0 packages. The pre-release
-[1.2.1-beta1](https://github.com/nvaert1986/trigger6-kernel-module/releases/tag/v1.2.1-beta1) has its own `.deb`,
-`.rpm` and `.pkg.tar.zst` files (version `1.2.1~beta1-1`, shown as `1.2.1.beta1-1` in the file names; Arch:
-`1.2.1beta1-1`), installed the same way. The Gentoo overlay stays at 1.2.0.
+[1.2.1-beta2](https://github.com/nvaert1986/trigger6-kernel-module/releases/tag/v1.2.1-beta2) has its own `.deb`,
+`.rpm` and `.pkg.tar.zst` files (version `1.2.1~beta2-1`, shown as `1.2.1.beta2-1` in the file names; Arch:
+`1.2.1beta2-1`), installed the same way; its `trigger6-fast` runs the helper as a system service instead of a user
+service (see [section D](#d-device-permissions-and-autostart-recommended)). The Gentoo overlay stays at 1.2.0.
 
 With Secure Boot, DKMS signs the module with its own key (`/var/lib/dkms/mok.pub`); enrol it once with
 `mokutil --import /var/lib/dkms/mok.pub`. DKMS needs `openssl` for that (the packages recommend it); without it the
@@ -367,7 +370,7 @@ name shown under `/sys/bus/usb/drivers/trigger6/`) and retry after a second or t
 sudo apt install dkms build-essential linux-headers-amd64 libyuv0   # Debian 13
 sudo pacman -S --needed dkms base-devel linux-headers libyuv        # Arch (linux-lts-headers for the LTS kernel)
 
-VER=1.2.1-beta1
+VER=1.2.1-beta2
 sudo mkdir -p /usr/src/trigger6-$VER
 sudo cp -r kernel dkms.conf LICENSE README.md /usr/src/trigger6-$VER/
 sudo dkms add     -m trigger6 -v $VER
@@ -381,7 +384,7 @@ sudo modprobe trigger6
 `dkms.conf` is in the repository root (an identical copy is in `packaging/debian13/`) and is copied along as shown.
 DKMS then rebuilds the module for each newly installed kernel. Remember that matching headers must be installed.
 `trigger6.conf` sets `primary_userspace_nv12=1`, so the module uses the fast helper whenever it runs.
-Check the installed version with `modinfo -F version trigger6` (prints `1.2.1-beta1`).
+Check the installed version with `modinfo -F version trigger6` (prints `1.2.1-beta2`).
 
 ### C. Install the helper
 
@@ -395,34 +398,43 @@ The helper loads `libyuv.so.0` (or `libyuv.so`) with `dlopen`, so no development
 
 ### D. Device permissions and autostart (recommended)
 
-The bridge device `/dev/trigger6-<bus>-<dev>-out0-nv12` is created root-only. Install the udev rule and user service from
-`packaging/debian13/`:
+The bridge device `/dev/trigger6-<bus>-<dev>-out0-nv12` is created root-only, and since 1.2.1-beta2 it stays that
+way: the helper runs as a **system service**, one instance per adapter (`trigger6-fast@<node>.service`), which the
+udev rule starts when the bridge node appears, also at boot. The DRM device gets the logged-in seat user's access as
+before. Install the udev rule and the service from `packaging/debian13/`:
 
 ```bash
 sudo install -m 0644 packaging/debian13/71-trigger6.rules /etc/udev/rules.d/
-sudo install -m 0644 packaging/debian13/trigger6-fast.service /etc/systemd/user/
-sudo sed -i 's#/usr/bin/trigger6-fast#/usr/local/bin/trigger6-fast#' /etc/systemd/user/trigger6-fast.service
+sudo install -m 0644 'packaging/debian13/trigger6-fast@.service' /etc/systemd/system/
+sudo sed -i 's#/usr/bin/trigger6-fast#/usr/local/bin/trigger6-fast#' '/etc/systemd/system/trigger6-fast@.service'
+sudo systemctl daemon-reload
 sudo udevadm control --reload-rules
-sudo systemctl --global enable trigger6-fast.service   # start it at every login
-systemctl --user daemon-reload                     # as the desktop user, not as root
+sudo udevadm trigger --action=add /sys/class/misc/trigger6-*   # for an adapter attached now; or replug it
 ```
 
-The service file starts `/usr/bin/trigger6-fast` (the path a distribution package would use); the `sed` line points
-it at `/usr/local/bin`, where section C installs the helper. The udev rule gives the logged-in seat user access to the
-adapter and asks systemd to start the helper service when the bridge node appears after login. systemd does not do
-that for an adapter that is already attached when you log in (for example at boot), so the service is also enabled for
-every login: then it starts at login, and does nothing when no adapter is attached (`ConditionPathExistsGlob`). If it
-starts before the session has access to the adapter, or in a login without a seat session (SSH), the helper waits
-quietly until it gets access. The packages (since 1.2.1-beta1) do the same. Log out and in once so it applies. Check it with
-`systemctl --user status trigger6-fast`. When the adapter is unplugged, the helper ends with exit code 3, which the
-service treats as a normal end (`SuccessExitStatus=3`): it shows as inactive and is not restarted until the adapter
-returns. Crashes are still restarted after 2 s. Tested on Gentoo with systemd and KDE Plasma (Wayland), not yet on
-Debian. Manual alternative for one session:
+The service file starts `/usr/bin/trigger6-fast` (the path a distribution package uses); the `sed` line points it at
+`/usr/local/bin`, where section C installs the helper. There is nothing to enable and no login needed. Check it with
+`systemctl status 'trigger6-fast@*'`. When the adapter is unplugged, the helper ends with exit code 3, which the service
+treats as a normal end (`SuccessExitStatus=3`); the udev rule starts a new instance when the adapter returns. Crashes
+are restarted after 2 s.
+
+Why a system service: the helper sees every picture shown on the adapter. Up to 1.2.1-beta1 it ran as a user service
+and the bridge node had the seat user's access, but access is only checked when a file is opened: after a user switch,
+the previous user's helper kept its open file and could still read (and write) the next user's screen. Now no user can
+open the node. The service runs as root without any capability, in a sandbox (no network, read-only system, no home
+directories; see the unit file), and only reads frames from the node, converts them with libyuv and writes them back.
+
+**Upgrading a manual install from 1.2.1-beta1 or older:** remove the user service:
 
 ```bash
-sudo setfacl -m u:$USER:rw /dev/trigger6-*-out0-nv12
-trigger6-fast &
+sudo systemctl --global disable trigger6-fast.service
+sudo rm -f /etc/systemd/user/trigger6-fast.service
+systemctl --user stop trigger6-fast.service    # as the desktop user: the old helper still has the device open
 ```
+
+Until the old helper stops, the new service waits (`in use by another helper, waiting`). The packages remove the user
+service themselves; a helper still running from it keeps the device until you log out or stop it as above. For a
+quick manual test without the service: `sudo trigger6-fast`.
 
 ## Running the fast helper
 
@@ -507,7 +519,7 @@ Set one at load time with `modprobe trigger6 name=value`.
   `keepalive_ms=2000` to the `options trigger6` line in `/etc/modprobe.d/trigger6.conf`. Please report the monitor.
 * **Output disappears after a USB error** (`Halting T6 frame traffic on output 0` in `dmesg`): the driver re-enables
   the output automatically after about 60 s and puts the last picture back. A bulk timeout instead resets the USB
-  device, which reloads the driver, so the helper must be restarted (the systemd user service does this).
+  device, which reloads the driver, so the helper must be restarted (the udev rule starts the service again).
 
 ## Limitations
 
@@ -536,7 +548,7 @@ Set one at load time with `modprobe trigger6 name=value`.
   problems. The driver removes the device the standard DRM way (`drm_dev_unplug()`), and the crash is in the X server,
   so it has been reported to Debian as an Xorg bug. Until that is fixed, use Wayland, or log out of the Xorg session
   before unplugging the adapter.
-* Runs on Gentoo (6.18), Debian 13 (6.12) and Arch Linux (7.2), including the udev rule and the systemd user service;
+* Runs on Gentoo (6.18), Debian 13 (6.12) and Arch Linux (7.2), including the udev rule and the helper service;
   suspend/resume with the adapter connected tested on Arch Linux. Not tested with KASAN/lockdep kernels.
 * Not tested: recovery from a USB transport fault (step 7, no clean way to cause one).
 
@@ -568,10 +580,19 @@ The most requested adapters come first.
 
 ## Changelog
 
-### Unreleased (for 1.2.1)
+### 1.2.1-beta2 (2026-12-07)
 
-Project work towards the [OpenSSF Best Practices](https://www.bestpractices.dev/) "passing" level. The driver and
-the helper do not change.
+**Pre-release with the fixes from a code and security review.** 1.2.1-beta1's fixes for #2, #3 and #4 are now
+confirmed on the adapter: by their reporter (Ubuntu 24.04, kernel 6.8, Xorg) and here (Gentoo, kernel 6.18, KDE
+Plasma on Wayland: picture, mode changes, video, HDMI and USB replug). 1.2.0 remains the stable release; going back
+works as described in the [1.2.1-beta1 entry](#121-beta1-2026-12-06).
+
+**Upgrading:** the helper is now a system service (item 64). The packages switch over by themselves; a helper still
+running from the old user service keeps the adapter until you log out, and the new service waits for it. Manual
+installs: see [section D](#d-device-permissions-and-autostart-recommended).
+
+Project work towards the [OpenSSF Best Practices](https://www.bestpractices.dev/) "passing" level (no change to the
+driver or the helper):
 
 61. **License text:** `LICENSE` now holds the full GNU GPL version 2. Before, it only named the license (the GPL
     requires its text to come with the code). Upstream's MIT notice for user-space files moved to
@@ -582,6 +603,37 @@ the helper do not change.
     a KASAN kernel. The same checks run in GitHub Actions on every push. See [tests/README.md](tests/README.md).
 63. **Contributing and security:** [CONTRIBUTING.md](CONTRIBUTING.md) (bug reports, coding style, test policy) and
     [SECURITY.md](SECURITY.md) (private vulnerability reports through GitHub, first response within 14 days).
+
+Fixes from the code and security review:
+
+64. **Helper as a system service** (security; `trigger6-fast@.service`, `71-trigger6.rules`). The helper sees every
+    picture on the adapter. As a user service, the bridge node had the logged-in seat user's access; access is only
+    checked at `open()`, so after a user switch the previous user's helper kept reading, and could write, the next
+    user's screen, and the new user's helper got "busy". Now the node stays root-only and the udev rule starts a
+    system service per adapter, also at boot (so the login timing of issue #3 no longer matters). It runs as root
+    without any capability in a sandbox. The helper also waits while another helper still has the device open
+    (`EBUSY`, the old user service during an upgrade).
+65. **Atomic mode sets checked** (`t6_crtc_mode_valid()`). DRM's atomic check never calls the connector's
+    `mode_valid`, so a program holding the display could set modes the driver refuses in its mode list: 75 Hz,
+    wider than 1920 pixels if the adapter's table has them, or wider than 2048 on USB 2. They are now refused there
+    too, and so are modes with an odd width or height: NV12 needs even sizes, and such a mode stopped the picture
+    (a transport fault every frame, the helper exited and was restarted until systemd gave up). KUnit test.
+66. **Two unplug races.** Reading `t6_metrics` while the adapter was unplugged could read the sound card's freed
+    memory; it now takes the lock that teardown takes. A frame worker could re-arm its delayed work during
+    teardown, which could then fire after the workqueue was freed (dual-output adapters, or `frame_min_interval_ms`
+    above 0); frame work is no longer queued once teardown or suspend starts, and is cancelled before and after the
+    delayed work.
+67. **Probe.** The driver now requires interface 0 with the bulk OUT endpoint 0x02 (also when bound with `new_id`)
+    instead of assuming it. The helper's device nodes are created after the DRM device, so a reader is woken if a
+    later probe step fails.
+68. **Smaller fixes.** The control-transfer error counter is atomic (cursor requests ran without `io_lock`). The
+    deprecated JPEG device checks the size before copying a frame. The helper's partial copy follows the issue #2
+    rule (a picture smaller than the output is not sent). The monitor name goes to the kernel log with printable
+    characters only (KUnit test). The helper counts frames it skips. Comments and checkpatch errors fixed.
+69. **Packaging and CI.** The RPM no longer removes the module when a rebuild of the same version is installed over
+    it (`%preun` only on removal). The `.deb` re-triggers only the adapter's own devices on install, and the `.rpm`
+    and Arch package start the helper for an adapter attached during the install. GitHub Actions are pinned to
+    commit hashes. `kunit-vm.sh` no longer reuses a half-unpacked kernel tree.
 
 ### 1.2.1-beta1 (2026-12-06)
 
@@ -1382,6 +1434,7 @@ original companion tools goes to the original author. The copyright notice
 * The user-space SIMD bridge (`trigger6_bridge.h`, `trigger6-fast`), the asynchronous two-URB USB path and the removal of per-frame copies.
 * `0.9.0-r9`: review fixes for fault recovery, probe error handling, output switch-off, suspend/resume, mode handling and the helper, plus corrected 1080p timing and volume request data.
 * `1.0.0`: init and mode-set sequence, interrupt endpoint, the adapter's own mode table and sync encoding (see [Changelog](#changelog)).
+* `1.2.1-beta2`: review fixes: helper as a sandboxed system service, atomic mode sets checked, two unplug races closed.
 * `1.2.1-beta1`: no read past the framebuffer after a monitor swap on Xorg, helper also started at login, builds on 6.8.
 * `1.2.0`: final release of the 1.2.0 betas; `export_pixels` metric, `openssl` recommended for DKMS signing.
 * `1.2.0-beta3`: rectangle writes in flight (faster partial updates, mainly on USB 2).

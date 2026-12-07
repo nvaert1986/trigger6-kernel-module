@@ -741,7 +741,7 @@ int t6_jpeg_encode_xrgb8888(const u8 *src,
 /*
  * Convert XRGB8888 (BGRX in memory) to NV12 for the T6 secondary output.
  * NV12 = Y plane (full resolution) + interleaved UV plane (half res each dim).
- * Uses BT.601 studio-range coefficients matching the JPEG encoder.
+ * Uses BT.601 studio-range coefficients (the JPEG encoder uses full-range JFIF).
  *
  * Frame size: Y = pitch × height, UV = pitch × height/2.
  * Total ≈ 3 MB for 1080p vs 8.3 MB for XRGB8888.
