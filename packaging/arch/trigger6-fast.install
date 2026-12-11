@@ -1,12 +1,39 @@
-# pacman's hooks reload the udev rules and systemd units; start the helper
-# for an adapter that is attached now.
-post_install() {
+# pacman's hooks reload the udev rules and systemd units only after the
+# transaction, so reload here too, then start the helper for an adapter that
+# is attached now.
+_reload() {
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload >/dev/null 2>&1
+	fi
+	udevadm control --reload-rules >/dev/null 2>&1
+	return 0
+}
+
+_trigger() {
 	for d in /sys/class/misc/trigger6-*; do
 		[ -e "$d" ] && udevadm trigger --action=add "$d" >/dev/null 2>&1
 	done
 	return 0
 }
 
+post_install() {
+	_reload
+	_trigger
+}
+
 post_upgrade() {
-	post_install
+	_reload
+	# running helpers switch to the new binary and unit
+	if [ -d /run/systemd/system ]; then
+		systemctl try-restart 'trigger6-fast@*.service' >/dev/null 2>&1
+	fi
+	_trigger
+}
+
+# stop the helpers, which would otherwise keep running without their files
+pre_remove() {
+	if [ -d /run/systemd/system ]; then
+		systemctl stop 'trigger6-fast@*.service' >/dev/null 2>&1
+	fi
+	return 0
 }

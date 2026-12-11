@@ -3,12 +3,13 @@
 
 pkgbase=trigger6
 pkgname=(trigger6-dkms trigger6-fast)
-# pre-release: pkgver 1.2.1beta1 sorts below 1.2.1 (a dot would sort above);
-# _upver is upstream's string for the tag and the tarball directory
-_upver=1.2.1
-pkgver=1.2.1
+# _upver is upstream's string for the tag and the tarball directory; for a
+# pre-release like 1.2.2-beta1, pkgver is 1.2.2beta1, which sorts below
+# 1.2.2 (a dot would sort above). For a final release both are the same.
+_upver=1.2.2-beta1
+pkgver=1.2.2beta1
 pkgrel=1
-pkgdesc='Linux DRM driver for MCT Trigger 6 USB to HDMI adapters (StarTech USB32HDES)'
+pkgdesc='Linux DRM driver for MCT Trigger 6 USB to HDMI adapters (StarTech USB32HDES, j5create JCA365)'
 arch=('x86_64')
 url='https://github.com/nvaert1986/trigger6-kernel-module'
 license=('GPL-2.0-only')
@@ -34,8 +35,8 @@ package_trigger6-dkms() {
 
 	cd "trigger6-kernel-module-$_upver"
 	# Arch's dkms hook reads name and version from /usr/src/<name>-<version>,
-	# split at the last hyphen: a pre-release goes in as $pkgver (1.2.1beta1,
-	# no hyphen), with the same version in its dkms.conf.
+	# split at the last hyphen: a pre-release goes in as $pkgver (no hyphen,
+	# for example 1.2.2beta1), with the same version in its dkms.conf.
 	local dest="$pkgdir/usr/src/trigger6-$pkgver"
 	install -d "$dest/kernel"
 	install -m 0644 kernel/Kbuild kernel/Makefile kernel/*.c kernel/*.h "$dest/kernel/"

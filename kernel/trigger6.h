@@ -40,9 +40,13 @@
 #define T6_SCANOUT_HEIGHT	1080
 #define T6_SCANOUT_REFRESH_HZ	60
 
+/* Shown for a monitor whose EDID has no name */
+#define T6_DEFAULT_MONITOR_NAME	"T6 Display"
+
 /* USB IDs */
 #define T6_VID			0x0711
-#define T6_PID			0x5601
+#define T6_PID			0x5601	/* single HDMI, e.g. StarTech USB32HDES */
+#define T6_PID_DUAL		0x561a	/* dual HDMI, e.g. j5create JCA365 */
 
 /* USB endpoints */
 #define T6_EP_BULK_OUT		0x02
@@ -507,6 +511,9 @@ struct t6_device {
 	bool vblank;		/* DRM vblank from a timer (vblank_timer=1 at probe) */
 	/* Mode table entries per output from request 0xB3; 0 = not known. */
 	u8 table_entries[T6_OUTPUT_COUNT];
+	/* The raw device information block (0xB3), for t6_modes */
+	u8 device_info[T6_DEVICE_INFO_SIZE];
+	bool device_info_valid;
 
 	/* Interrupt IN endpoint (0x83): flip-done and other device events */
 	struct urb *int_urb;
