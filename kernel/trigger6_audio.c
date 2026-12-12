@@ -654,6 +654,20 @@ static const struct snd_kcontrol_new t6_jack_ctl = {
 };
 
 /*
+ * The card can outlive the USB device (snd_card_free_when_closed), and a
+ * control or PCM call that was already running at unplug still uses aud->t6
+ * (io_lock, drm_dev_enter). The card holds a DRM device reference, so t6
+ * stays valid until the card itself is freed.
+ */
+static void t6_audio_card_free(struct snd_card *card)
+{
+	struct t6_audio *aud = card->private_data;
+
+	if (aud->t6)
+		drm_dev_put(&aud->t6->drm);
+}
+
+/*
  * A sound card for the adapter's HDMI audio when it reports the format this
  * driver sends (48 kHz, 16-bit, stereo). Without it the display still works.
  */
@@ -691,7 +705,9 @@ void t6_audio_init(struct t6_device *t6, struct usb_interface *intf)
 	if (ret)
 		goto err;
 	aud = card->private_data;
+	drm_dev_get(&t6->drm);
 	aud->t6 = t6;
+	card->private_free = t6_audio_card_free;
 	aud->card = card;
 	aud->format = format;
 	aud->cyclic = cyclic ?: 0x20000;
@@ -770,6 +786,14 @@ void t6_audio_fini(struct t6_device *t6)
 	mutex_lock(&t6->drm.mode_config.mutex);
 	t6->audio = NULL;
 	mutex_unlock(&t6->drm.mode_config.mutex);
+	/*
+	 * t6_audio_engine_lost() reads t6->audio under io_lock, from a chip
+	 * init in the reprobe work, which may still be running here. Taking
+	 * io_lock once waits for it; later readers see NULL. Not nested in
+	 * mode_config.mutex, so no lock order is added.
+	 */
+	mutex_lock(&t6->io_lock);
+	mutex_unlock(&t6->io_lock);
 	snd_card_disconnect(aud->card);
 	hrtimer_cancel(&aud->timer);
 	cancel_work_sync(&aud->work);

@@ -40,7 +40,18 @@
 #include <asm/unaligned.h>
 #endif
 
+/*
+ * The queue schedule_delayed_work() uses, which the reprobe work is otherwise
+ * queued on: system_wq is deprecated since 6.17 and warns when used on 7.x.
+ */
+#ifdef T6_HAVE_SYSTEM_PERCPU_WQ
+#define T6_PERCPU_WQ system_percpu_wq
+#else
+#define T6_PERCPU_WQ system_wq
+#endif
+
 #include <drm/drm_atomic_helper.h>
+#include <drm/drm_blend.h>
 #include <drm/drm_color_mgmt.h>
 #include <drm/drm_damage_helper.h>
 #include <drm/drm_vblank.h>
@@ -1067,10 +1078,61 @@ static ssize_t t6_head_enable_store(struct device *dev,
 
 static DEVICE_ATTR_RW(t6_head_enable);
 
+/*
+ * What the adapter reports about itself, so that users of adapters other
+ * than the tested one can show which modes it supports: the raw device
+ * information block (request 0xB3) and each output's mode table (request
+ * 0x89) as size, refresh and pixel clock. Modes above the driver's limit
+ * (T6_MAX_WIDTH x T6_MAX_HEIGHT) are listed too; they are not offered.
+ * Both are read once at probe and stay unchanged until disconnect, which
+ * removes this file before the DRM device (and the tables) go.
+ * Fits one page: 224 hex digits plus at most 2 x 64 lines of 24 bytes.
+ */
+static ssize_t t6_modes_show(struct device *dev,
+			     struct device_attribute *attr, char *buf)
+{
+	struct usb_interface *intf = to_usb_interface(dev);
+	struct t6_device *t6 = usb_get_intfdata(intf);
+	unsigned int o, i;
+	int len = 0;
+
+	if (!t6)
+		return -ENODEV;
+	if (t6->device_info_valid)
+		len += sysfs_emit_at(buf, len, "device_info %*phN%*phN\n",
+				     T6_DEVICE_INFO_SIZE / 2, t6->device_info,
+				     T6_DEVICE_INFO_SIZE / 2,
+				     t6->device_info + T6_DEVICE_INFO_SIZE / 2);
+	else
+		len += sysfs_emit_at(buf, len, "device_info none\n");
+	len += sysfs_emit_at(buf, len, "outputs %u max %ux%u\n",
+			     t6->output_count, T6_MAX_WIDTH, T6_MAX_HEIGHT);
+	for (o = 0; o < t6->output_count; o++) {
+		const struct t6_head *head = t6_get_head(t6, o);
+
+		len += sysfs_emit_at(buf, len, "output%u entries %u\n", o,
+				     head->mode_table ? head->mode_count : 0);
+		for (i = 0; head->mode_table && i < head->mode_count; i++) {
+			const u8 *e = head->mode_table + i * T6_RES_ENTRY_SIZE;
+
+			/* output, WIDTHxHEIGHT@REFRESH, pixel clock in kHz */
+			len += sysfs_emit_at(buf, len, "%u %ux%u@%u %u\n",
+					     o, t6_blob_u16(e, 8),
+					     t6_blob_u16(e, 16),
+					     t6_blob_u16(e, 4),
+					     t6_blob_clock(e));
+		}
+	}
+	return len;
+}
+
+static DEVICE_ATTR_RO(t6_modes);
+
 static struct attribute *t6_attrs[] = {
 	&dev_attr_t6_metrics.attr,
 	&dev_attr_t6_metrics_reset.attr,
 	&dev_attr_t6_head_enable.attr,
+	&dev_attr_t6_modes.attr,
 	NULL,
 };
 
@@ -1265,7 +1327,8 @@ static void t6_head_defaults(struct t6_device *t6,
 	head->width = T6_SCANOUT_WIDTH;
 	head->height = T6_SCANOUT_HEIGHT;
 	head->refresh = T6_SCANOUT_REFRESH_HZ;
-	strscpy(head->monitor_name, "T6 Display", sizeof(head->monitor_name));
+	strscpy(head->monitor_name, T6_DEFAULT_MONITOR_NAME,
+		sizeof(head->monitor_name));
 	timer_setup(&head->keepalive_timer, t6_keepalive_timeout, 0);
 	INIT_WORK(&head->tx_work, t6_frame_work);
 	INIT_DELAYED_WORK(&head->tx_defer_work, t6_frame_defer_work);
@@ -1425,6 +1488,9 @@ static int t6_probe_head(struct t6_device *t6, struct t6_head *head)
 	}
 	spin_unlock(&head->edid_lock);
 
+	/* A monitor without a name (or EDID) must not keep the last one's */
+	strscpy(head->monitor_name, T6_DEFAULT_MONITOR_NAME,
+		sizeof(head->monitor_name));
 	if (head->edid_len >= EDID_LENGTH) {
 		preferred_width = head->edid_data[0x38] |
 			((head->edid_data[0x3A] & 0xF0) << 4);
@@ -2159,6 +2225,8 @@ static void t6_read_device_info(struct t6_device *t6)
 		kfree(info);
 		return;
 	}
+	memcpy(t6->device_info, info, T6_DEVICE_INFO_SIZE);
+	t6->device_info_valid = true;
 	for (i = 0; i < T6_OUTPUT_COUNT; i++) {
 		__le32 v;
 
@@ -4783,18 +4851,18 @@ static void t6_plane_update_frame(struct drm_plane *plane,
 	}
 
 	t6 = head->t6;
-	if (t6->manual_only)
-		return;
-	if (READ_ONCE(t6->io_faulted))
-		return;
-	if (!t6_head_runtime_connected(head))
-		return;
-
 	shadow = to_drm_shadow_plane_state(state);
-
 	vaddr = shadow->data[0].vaddr;
-	if (!vaddr)
+	if (t6->manual_only || READ_ONCE(t6->io_faulted) ||
+	    !t6_head_runtime_connected(head) || !vaddr) {
+		/*
+		 * This commit's damage is not copied for the helper, so the
+		 * next partial copy would keep stale areas: copy the whole
+		 * picture next time.
+		 */
+		WRITE_ONCE(head->fb_export_valid, false);
 		return;
+	}
 	vaddr += src_offset;
 
 	if (head->output_idx == 0 && t6_primary_userspace_nv12) {
@@ -5351,7 +5419,7 @@ static const struct drm_driver t6_drm_driver = {
 	.desc = DRIVER_DESC,
 #ifdef T6_HAVE_DRM_DRIVER_DATE
 	/* 6.10 and older warn once when DRM_IOCTL_VERSION finds no date */
-	.date = "20261207",
+	.date = "20261212",
 #endif
 	.major = 1,
 	.minor = 0,
@@ -5411,7 +5479,7 @@ static void t6_int_event(struct t6_device *t6, const u8 *buf, unsigned int len)
 		 * up. Probe schedules its own check when it is done.
 		 */
 		if (READ_ONCE(t6->probed) && !drm_dev_is_unplugged(&t6->drm))
-			mod_delayed_work(system_wq, &t6->reprobe_work, 0);
+			mod_delayed_work(T6_PERCPU_WQ, &t6->reprobe_work, 0);
 		return;
 	}
 
@@ -5549,6 +5617,7 @@ static int t6_usb_probe(struct usb_interface *intf,
 	struct t6_device *t6;
 	struct drm_device *drm;
 	__le32 ram_le;
+	bool registered = false;
 	int ret;
 	unsigned int head_idx;
 
@@ -5838,6 +5907,16 @@ static int t6_usb_probe(struct usb_interface *intf,
 			goto err_buffers;
 		drm_plane_helper_add(&head->cursor_plane,
 				     &t6_cursor_helper_funcs);
+		/*
+		 * The cursor image goes to the adapter unchanged, so it is
+		 * blended as compositors send it: pre-multiplied, which DRM
+		 * assumes without this property. Stating it silences the
+		 * "blend mode not setup" warning of the DRM core.
+		 */
+		ret = drm_plane_create_blend_mode_property(&head->cursor_plane,
+							   BIT(DRM_MODE_BLEND_PREMULTI));
+		if (ret)
+			goto err_buffers;
 
 		/* CRTC */
 		ret = drm_crtc_init_with_planes(drm, &head->crtc,
@@ -5935,6 +6014,8 @@ err_jpeg:
 	t6_unregister_jpeg_devices(t6);
 	drm_dev_unplug(drm);
 	t6_wake_all_export_waiters(t6);
+	/* A compositor may already have enabled a CRTC: shut down below. */
+	registered = true;
 err_buffers:
 	/*
 	 * Do not clean up DRM objects here. drmm_mode_config_init() registers
@@ -5952,6 +6033,9 @@ err_buffers:
 		destroy_workqueue(t6->wq);
 		t6->wq = NULL;
 	}
+	/* As in t6_usb_disconnect(): after the work, before the buffers. */
+	if (registered)
+		drm_atomic_helper_shutdown(drm);
 	t6_free_head_buffers(t6);
 err_put:
 	t6_int_free(t6);
@@ -6129,6 +6213,7 @@ static int t6_usb_resume(struct usb_interface *intf)
 
 static const struct usb_device_id t6_ids[] = {
 	{ USB_DEVICE(T6_VID, T6_PID) },
+	{ USB_DEVICE(T6_VID, T6_PID_DUAL) },
 	{ }
 };
 MODULE_DEVICE_TABLE(usb, t6_ids);
@@ -6148,7 +6233,7 @@ MODULE_AUTHOR("Authentra / Ralph Friedman");
 MODULE_DESCRIPTION(DRIVER_DESC);
 MODULE_LICENSE("GPL");
 
-MODULE_VERSION("1.2.1");
+MODULE_VERSION("1.2.2-beta1");
 
 #ifdef T6_KUNIT
 #include "tests/trigger6_drv_kunit.c"

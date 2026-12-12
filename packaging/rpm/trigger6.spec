@@ -8,8 +8,8 @@
 Name:           trigger6
 # Upstream's version string: tag, tarball directory and DKMS. A pre-release
 # like 1.2.1-beta1 becomes Version 1.2.1~beta1, which sorts below 1.2.1.
-%global upver 1.2.1
-Version:        1.2.1
+%global upver 1.2.2-beta1
+Version:        1.2.2~beta1
 Release:        1%{?dist}
 Summary:        Linux DRM driver for MCT Trigger 6 USB to HDMI adapters
 License:        GPL-2.0-only
@@ -22,7 +22,8 @@ BuildRequires:  systemd-rpm-macros
 %description
 Out-of-tree DRM/KMS kernel module and a user-space helper for the MCT
 "T6 USB Station" chipset, as in the StarTech USB32HDES USB 3.0 to HDMI
-adapter (USB ID 0711:5601).
+adapter (USB ID 0711:5601) and the j5create JCA365 dual HDMI adapter
+(USB ID 0711:561a).
 
 %package -n trigger6-dkms
 Summary:        DRM/KMS driver for MCT Trigger 6 USB to HDMI adapters (DKMS)
@@ -37,9 +38,10 @@ Recommends:     trigger6-fast
 
 %description -n trigger6-dkms
 Out-of-tree kernel module for the MCT "T6 USB Station" chipset, as in the
-StarTech USB32HDES USB 3.0 to HDMI adapter (USB ID 0711:5601): display,
-hardware cursor, gamma table and HDMI audio. DKMS builds it for every
-installed kernel that has kernel-devel installed.
+StarTech USB32HDES USB 3.0 to HDMI adapter (USB ID 0711:5601) and the
+j5create JCA365 dual HDMI adapter (USB ID 0711:561a): display, hardware
+cursor, gamma table and HDMI audio. DKMS builds it for every installed
+kernel that has kernel-devel installed.
 
 %package -n trigger6-fast
 Summary:        SIMD NV12 helper for the trigger6 USB display driver
@@ -87,12 +89,28 @@ if [ $1 -eq 0 ]; then
 fi
 
 %post -n trigger6-fast
-# The rules and units are reloaded by systemd's file triggers; start the
-# helper for an adapter that is attached now.
+# Reload here: systemd's and udev's file triggers only run after %%post.
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload >/dev/null 2>&1 || :
+	# an upgrade: running helpers switch to the new binary and unit
+	if [ $1 -ge 2 ]; then
+		systemctl try-restart 'trigger6-fast@*.service' >/dev/null 2>&1 || :
+	fi
+fi
+# start the helper for an adapter that is attached now
 if command -v udevadm >/dev/null 2>&1; then
+	udevadm control --reload-rules >/dev/null 2>&1 || :
 	for d in /sys/class/misc/trigger6-*; do
 		[ -e "$d" ] && udevadm trigger --action=add "$d" >/dev/null 2>&1 || :
 	done
+fi
+:
+
+%preun -n trigger6-fast
+# Only on removal (an upgrade restarts them in %%post): stop the helpers,
+# which would otherwise keep running without their files.
+if [ $1 -eq 0 ] && [ -d /run/systemd/system ]; then
+	systemctl stop 'trigger6-fast@*.service' >/dev/null 2>&1 || :
 fi
 :
 
@@ -108,6 +126,9 @@ fi
 %{_unitdir}/trigger6-fast@.service
 
 %changelog
+* Sat Dec 12 2026 nvaert1986 <25772781+nvaert1986@users.noreply.github.com> - 1.2.2~beta1-1
+- Pre-release 1.2.2-beta1: j5create JCA365 dual HDMI adapter (0711:561a) supported, workqueue and cursor blend-mode warnings fixed, t6_modes lists the adapter's modes, review fixes; the package stops the helpers on removal and restarts them on upgrade.
+
 * Mon Dec 07 2026 nvaert1986 <25772781+nvaert1986@users.noreply.github.com> - 1.2.1-1
 - Release 1.2.1: the 1.2.1-beta1 fixes plus review fixes. The helper runs as a sandboxed system service per adapter (the bridge node stays root-only), atomic mode sets are checked, two unplug races closed, %%preun removes the module only on removal.
 

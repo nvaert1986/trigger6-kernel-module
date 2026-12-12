@@ -21,7 +21,8 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 NoNewPrivileges=yes
 DevicePolicy=closed
-DeviceAllow=char-misc rw
+# only its own bridge node (udev creates it before it starts this unit)
+DeviceAllow=/dev/%i rw
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

@@ -24,6 +24,13 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$OUT"
 
+# 0755 directories and 0644 files in tree $1, whatever the builder's umask
+# and the checkout's modes; the binaries and maintainer scripts get 0755 after.
+fixmodes() {
+	find "$1" -type d -exec chmod 0755 {} +
+	find "$1" -type f -exec chmod 0644 {} +
+}
+
 # copyright and changelog.Debian.gz for package $2 in tree $1
 docs() {
 	mkdir -p "$1/usr/share/doc/$2"
@@ -68,11 +75,13 @@ Priority: optional
 Homepage: https://github.com/nvaert1986/trigger6-kernel-module
 Description: DRM/KMS driver for MCT Trigger 6 USB to HDMI adapters (DKMS)
  Out-of-tree kernel module for the MCT "T6 USB Station" chipset, as in the
- StarTech USB32HDES USB 3.0 to HDMI adapter (USB ID 0711:5601): display,
- hardware cursor, gamma table and HDMI audio. DKMS builds it for every
- installed kernel that has headers.
+ StarTech USB32HDES USB 3.0 to HDMI adapter (USB ID 0711:5601) and the
+ j5create JCA365 dual HDMI adapter (USB ID 0711:561a): display, hardware
+ cursor, gamma table and HDMI audio. DKMS builds it for every installed
+ kernel that has headers.
 EOF
 echo /etc/modprobe.d/trigger6.conf > "$P/DEBIAN/conffiles"
+fixmodes "$P"
 
 cat > "$P/DEBIAN/postinst" <<EOF
 #!/bin/sh
@@ -122,12 +131,19 @@ Description: SIMD NV12 helper for the trigger6 USB display driver
  A udev rule gives the logged-in user access to the display and starts the
  helper as a sandboxed system service for each adapter, also at boot.
 EOF
+fixmodes "$P"
+chmod 0755 "$P/usr/bin/trigger6-fast"
+
 cat > "$P/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
 if [ "$1" = configure ]; then
 	if [ -d /run/systemd/system ]; then
 		systemctl daemon-reload >/dev/null 2>&1 || true
+		# an upgrade: running helpers switch to the new binary and unit
+		if [ -n "$2" ]; then
+			systemctl try-restart 'trigger6-fast@*.service' >/dev/null 2>&1 || true
+		fi
 	fi
 	if command -v udevadm >/dev/null 2>&1; then
 		udevadm control --reload-rules >/dev/null 2>&1 || true
@@ -145,7 +161,27 @@ if [ "$1" = configure ]; then
 fi
 exit 0
 EOF
-chmod 0755 "$P/DEBIAN/postinst"
+# stop the helpers on removal, which would otherwise keep running without
+# their files (an upgrade restarts them in the new postinst)
+cat > "$P/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+	systemctl stop 'trigger6-fast@*.service' >/dev/null 2>&1 || true
+fi
+exit 0
+EOF
+cat > "$P/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload >/dev/null 2>&1 || true
+	fi
+fi
+exit 0
+EOF
+chmod 0755 "$P/DEBIAN/postinst" "$P/DEBIAN/prerm" "$P/DEBIAN/postrm"
 dpkg-deb --root-owner-group --build "$P" "$OUT/trigger6-fast_${DEBVER}-${REV}_${ARCH}.deb"
 
 ls -l "$OUT"
