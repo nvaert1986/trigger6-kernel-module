@@ -1125,16 +1125,19 @@ static ssize_t t6_modes_show(struct device *dev,
 		len += sysfs_emit_at(buf, len, "device_info none\n");
 	len += sysfs_emit_at(buf, len, "outputs %u max %ux%u\n",
 			     t6->output_count, T6_MAX_WIDTH, T6_MAX_HEIGHT);
+	len += sysfs_emit_at(buf, len, "memory %u MiB layout %s\n", t6->ram_mb,
+			     t6_vram_kind_name(t6->vram.kind));
 	for (o = 0; o < t6->output_count; o++) {
 		const struct t6_head *head = t6_get_head(t6, o);
 
 		len += sysfs_emit_at(buf, len,
-				     "output%u entries %u largest %ux%u offered %ux%u\n",
+				     "output%u entries %u largest %ux%u offered %ux%u slot %u KiB\n",
 				     o, head->mode_table ? head->mode_count : 0,
 				     head->table_max_width,
 				     head->table_max_height,
 				     t6_head_max_width(head),
-				     t6_head_max_height(head));
+				     t6_head_max_height(head),
+				     t6->vram.slot_size[o] >> 10);
 		for (i = 0; head->mode_table && i < head->mode_count; i++) {
 			const u8 *e = head->mode_table + i * T6_RES_ENTRY_SIZE;
 
@@ -1274,24 +1277,32 @@ static void t6_reset_head_stream_state(struct t6_head *head)
 
 static void t6_init_head_addressing(struct t6_device *t6, struct t6_head *head)
 {
+	const struct t6_vram_layout *l = &t6->vram;
+	u8 o = head->output_idx;
 	u32 tmp = t6->ram_mb - 18;
 
 	memset(head->fb_slots, 0, sizeof(head->fb_slots));
 	head->cmd_base_addr = 0;
 	head->cmd_limit_addr = 0;
+	head->slot_size = 0;
+	head->region_size = 0;
 
-	if (head->output_idx == 0) {
-		head->fb_addr = (tmp - 12) * 1024 * 1024;
+	if (o == 0 || head->transport == T6_HEAD_TRANSPORT_NV12) {
+		/*
+		 * The vendor's layout (t6_vram_layout): this output's three
+		 * slots. NV12 uses all three; output 0's raw XRGB8888 frame
+		 * (one buffer) starts at the first and may use the region.
+		 */
 		head->cmd_addr = 0;
-		head->fb_slots[0] = head->fb_addr;
+		head->fb_addr = l->slot[o][0];
+		head->fb_slots[0] = l->slot[o][0];
 		head->fb_slot_count = 1;
+		head->region_size = l->region_size[o];
 		if (head->transport == T6_HEAD_TRANSPORT_NV12) {
-			/* Three non-overlapping 4 MiB slots in primary's 12 MiB.
-			 * Each holds up to 1920x1200 NV12 plus framing.
-			 */
-			head->fb_slots[1] = head->fb_addr + 4 * 1024 * 1024;
-			head->fb_slots[2] = head->fb_addr + 8 * 1024 * 1024;
+			head->fb_slots[1] = l->slot[o][1];
+			head->fb_slots[2] = l->slot[o][2];
 			head->fb_slot_count = 3;
+			head->slot_size = l->slot_size[o];
 		}
 	} else if (head->transport == T6_HEAD_TRANSPORT_RAW) {
 		/*
@@ -1314,7 +1325,10 @@ static void t6_init_head_addressing(struct t6_device *t6, struct t6_head *head)
 		head->cmd_base_addr = head->cmd_addr;
 		head->cmd_limit_addr = head->fb_slots[0];
 	} else {
-		/* Secondary JPEG/NV12/userspace: triple-buffer with 3 × 4 MB slots */
+		/*
+		 * Secondary userspace JPEG (experimental): its own 4 MB slots at
+		 * the top and the vendor-style command ring, as before 1.3.0.
+		 */
 		head->cmd_addr = tmp * 1024 * 1024;
 		head->fb_slots[0] = (t6->ram_mb - 12) * 1024 * 1024;
 		head->fb_slots[1] = (t6->ram_mb - 8) * 1024 * 1024;
@@ -2322,12 +2336,19 @@ static void t6_read_mode_table(struct t6_device *t6, struct t6_head *head)
 	head->mode_count = i;
 	if (!i)
 		drmm_kfree(&t6->drm, buf);
-	/* The largest mode the output reports, also above the driver's cap */
+	/*
+	 * The largest mode the output reports, also above the driver's cap,
+	 * and its widest within what the link allows (the layout choice).
+	 */
 	head->table_max_width = 0;
 	head->table_max_height = 0;
+	head->table_widest = 0;
 	for (got = 0; got < i; got++) {
 		const u8 *e = buf + got * T6_RES_ENTRY_SIZE;
 		u16 w = t6_blob_u16(e, 8), h = t6_blob_u16(e, 16);
+
+		if (w > head->table_widest && (!t6->usb2 || w <= T6_HS_MAX_WIDTH))
+			head->table_widest = w;
 
 		if ((u32)w * h > (u32)head->table_max_width *
 				 head->table_max_height) {
@@ -2447,6 +2468,35 @@ static bool t6_adopt_monitor_timing(struct t6_device *t6, struct t6_head *head)
 	return true;
 }
 
+/*
+ * The device memory layout, once the mode tables are known (the vendor
+ * chooses it once, when the adapter is opened). Called at probe before
+ * any frame is sent: the heads take their new slots.
+ */
+static void t6_choose_vram_layout(struct t6_device *t6)
+{
+	struct t6_vram_layout l;
+	bool wide = false;
+	unsigned int idx;
+
+	for (idx = 0; idx < t6->output_count; idx++)
+		if (t6_get_head(t6, idx)->table_widest >= T6_VRAM_WIDE)
+			wide = true;
+	t6_vram_layout(t6->ram_mb, t6->output_count, wide, &l);
+	t6->vram = l;
+	for (idx = 0; idx < t6->output_count; idx++)
+		t6_init_head_addressing(t6, t6_get_head(t6, idx));
+	if (t6->output_count > 1)
+		dev_info(&t6->udev->dev,
+			 "Memory layout: %s, frame slots of %u KiB (output 0) and %u KiB (output 1)\n",
+			 t6_vram_kind_name(l.kind), l.slot_size[0] >> 10,
+			 l.slot_size[1] >> 10);
+	else
+		dev_info(&t6->udev->dev,
+			 "Memory layout: %s, frame slots of %u KiB\n",
+			 t6_vram_kind_name(l.kind), l.slot_size[0] >> 10);
+}
+
 static int t6_chip_init(struct t6_device *t6, bool read_tables)
 {
 	bool init_head[T6_OUTPUT_COUNT] = { false };
@@ -2480,9 +2530,11 @@ static int t6_chip_init(struct t6_device *t6, bool read_tables)
 		return ret;
 
 	/* Once, at probe: get_modes reads these tables without locking. */
-	if (read_tables)
+	if (read_tables) {
 		for (idx = 0; idx < t6->output_count; idx++)
 			t6_read_mode_table(t6, t6_get_head(t6, idx));
+		t6_choose_vram_layout(t6);
+	}
 
 	for (idx = 0; idx < t6->output_count; idx++) {
 		struct t6_head *head = t6_get_head(t6, idx);
@@ -5757,6 +5809,8 @@ static int t6_usb_probe(struct usb_interface *intf,
 		t6->output_count = 1;
 		dev_info(&intf->dev, "Quirk: driving output 0 only\n");
 	}
+	/* Provisional until the mode tables are read (t6_chip_init) */
+	t6_vram_layout(t6->ram_mb, t6->output_count, false, &t6->vram);
 
 	/*
 	 * Every head gets its defaults (timers, work items and wait queues

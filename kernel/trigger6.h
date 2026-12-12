@@ -385,6 +385,14 @@ struct t6_head {
 	u16 table_max_width, table_max_height;
 	/* Largest mode offered on this output: driver cap and model limit */
 	u16 max_width, max_height;
+	/* Widest mode in the table (after the USB 2 clamp): picks the layout */
+	u16 table_widest;
+	/*
+	 * This output's share of device memory (t6_vram_layout): the bytes
+	 * one frame slot and the whole region hold; 0 = not from the layout
+	 * (experimental output 1 transports keep their own addresses).
+	 */
+	u32 slot_size, region_size;
 	u32 last_done_fence;	/* from flip-done events */
 	u32 frame_seq;
 	u8 edid_data[T6_EDID_MAX_BLOCKS * 128];
@@ -506,6 +514,29 @@ struct t6_head {
 struct t6_model;
 
 /*
+ * Device memory layout as the vendor's Windows driver chooses it (spec
+ * 1.3.0-large-modes, section 1): below a JPEG ring at the top of memory,
+ * each output gets a region cut into three frame slots. One output: the
+ * whole area; two outputs with modes under 2560 wide: halves; otherwise a
+ * fixed split that gives output 0 slots for 3840x2160.
+ */
+#define T6_VRAM_SLOTS		3
+#define T6_VRAM_WIDE		2560	/* a table this wide: fixed split */
+
+enum t6_vram_kind {
+	T6_VRAM_ONE,
+	T6_VRAM_HALF,
+	T6_VRAM_SPLIT,
+};
+
+struct t6_vram_layout {
+	enum t6_vram_kind kind;
+	u32 slot[T6_OUTPUT_COUNT][T6_VRAM_SLOTS];
+	u32 slot_size[T6_OUTPUT_COUNT];		/* smallest slot of the output */
+	u32 region_size[T6_OUTPUT_COUNT];
+};
+
+/*
  * Per-device state.
  */
 struct t6_device {
@@ -531,6 +562,8 @@ struct t6_device {
 	/* Model table entry (generic for an ID added with new_id) and quirks */
 	const struct t6_model *model;
 	u32 quirks;
+	/* Frame slots in device memory per output, chosen once at probe */
+	struct t6_vram_layout vram;
 
 	/* Interrupt IN endpoint (0x83): flip-done and other device events */
 	struct urb *int_urb;
@@ -703,6 +736,10 @@ void t6_model_init(struct t6_device *t6, const struct usb_device_id *id);
 void t6_head_set_limits(struct t6_head *head);
 u16 t6_head_max_width(const struct t6_head *head);
 u16 t6_head_max_height(const struct t6_head *head);
+void t6_vram_layout(u32 ram_mb, unsigned int outputs, bool wide,
+		    struct t6_vram_layout *l);
+const char *t6_vram_kind_name(enum t6_vram_kind kind);
+bool t6_head_frame_fits(const struct t6_head *head, int width, int height);
 
 /* connector */
 int t6_connector_init(struct t6_device *t6, struct t6_head *head);

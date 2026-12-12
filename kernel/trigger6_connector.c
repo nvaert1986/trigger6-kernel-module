@@ -338,6 +338,9 @@ enum drm_mode_status t6_head_mode_valid(struct t6_head *head,
 	/* USB 2: no mode wider than 2048 pixels, as the vendor driver */
 	if (head->t6->usb2 && mode->hdisplay > T6_HS_MAX_WIDTH)
 		return MODE_BAD_HVALUE;
+	/* The frame must fit this output's slots in device memory */
+	if (!t6_head_frame_fits(head, mode->hdisplay, mode->vdisplay))
+		return MODE_MEM;
 
 	if (!t6_head_find_timing(head, mode, timing))
 		return MODE_NOMODE;

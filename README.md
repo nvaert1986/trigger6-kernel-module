@@ -487,7 +487,9 @@ and quirks (`model`, see [Adapter models and quirks](#adapter-models-and-quirks)
 (`device_info`), the number of outputs and the driver's size limit, then per output the number of modes, the largest
 mode the output reports and the largest one the driver offers on it, followed by its mode table, one mode per line:
 output, `WIDTHxHEIGHT@REFRESH` and the pixel clock in kHz. Modes above an output's limit are listed as well, but not
-offered. (The `adapter`, `model`, `largest` and `offered` fields are new in 1.3.0.)
+offered, nor are modes whose frame would not fit the output's frame slot in the adapter's memory (`slot`, after
+`memory`, the adapter's memory size and layout). (The `adapter`, `model`, `memory`, `largest`, `offered` and `slot`
+fields are new in 1.3.0.)
 
 ## Module parameters
 
@@ -664,6 +666,15 @@ for the mode tables of a JCA365 (`t6_modes`); what is done so far changes nothin
     the frame itself; a frame the helper writes after that is older and is now dropped instead of replacing the
     newer picture. `t6_metrics` counts these as `bridge_overtaken`. No helper change: it already sends the frame's
     sequence number back.
+80. **Device memory laid out as the vendor's driver does it.** Each output gets three frame slots in a region of the
+    adapter's memory: one output uses all of it below the vendor's JPEG area (16 MiB slots on 58 MiB, the same
+    addresses mct-linux uses), two outputs share it in halves, or, when either output reports a mode 2560 or more
+    wide, in a fixed split that gives output 0 slots for 3840x2160 and output 1 slots for 2048x1152. Before, the
+    driver used fixed 4 MiB slots that only held 1920x1200. A mode is only offered when its frame fits the output's
+    slot. The kernel log and `t6_modes` show the layout (`memory`, `slot`). The experimental output 1 transports
+    (`experimental_secondary_raw`, `secondary_userspace_jpeg`) keep their old addresses. The limit stays at
+    1920x1200 until larger modes are tested on a JCA365. **This moves output 0's frames on every adapter and is not
+    yet tested on hardware.**
 
 ### 1.2.2-beta1 (2026-12-12)
 

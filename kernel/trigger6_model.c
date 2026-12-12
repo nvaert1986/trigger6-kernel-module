@@ -191,3 +191,109 @@ u16 t6_head_max_height(const struct t6_head *head)
 {
 	return head->max_height ?: T6_MAX_HEIGHT;
 }
+
+/*
+ * Device memory (spec 1.3.0-large-modes, F1.1 to F1.8): a JPEG ring at the
+ * top (this driver does not use it, but keeps the vendor's layout so the
+ * frame slots sit where the firmware expects them), the frame area below
+ * it with a 0x400 gap.
+ */
+#define T6_VRAM_RING		0xA00000	/* ring start: RAM - this */
+#define T6_VRAM_GAP		0x400
+#define T6_VRAM_SPLIT_A_END	0x2500000	/* fixed split: output 0 */
+#define T6_VRAM_SPLIT_B_START	0x2500400	/* fixed split: output 1 ... */
+#define T6_VRAM_SPLIT_B_TAIL	0x800400	/* ... up to RAM - this */
+/* output 1's slot in a fixed split must hold this: 1920x1080 NV12 + header */
+#define T6_VRAM_SPLIT_MIN_SLOT	(0x30 + 1920 * 1080 * 3 / 2)
+
+/* Three slots in [start, end), each rounded up to 32 bytes (F1.5) */
+static void t6_vram_region(struct t6_vram_layout *l, unsigned int o,
+			   u32 start, u32 end)
+{
+	u32 d, last;
+
+	if (end <= start)
+		return;
+	d = (end - start) / T6_VRAM_SLOTS;
+	l->slot[o][0] = start;
+	l->slot[o][1] = (l->slot[o][0] + d + 31) & ~31u;
+	l->slot[o][2] = (l->slot[o][1] + d + 31) & ~31u;
+	/* the last slot is the smallest: rounding moved its start up */
+	last = l->slot[o][2] < end ? end - l->slot[o][2] : 0;
+	l->slot_size[o] = min3(l->slot[o][1] - l->slot[o][0],
+			       l->slot[o][2] - l->slot[o][1], last);
+	l->region_size[o] = end - start;
+}
+
+/*
+ * The layout for @ram_mb of memory and @outputs outputs (from the device
+ * information block); @wide when either output's table has a mode at least
+ * T6_VRAM_WIDE wide (F1.8). Chosen once: a later mode change keeps it.
+ */
+void t6_vram_layout(u32 ram_mb, unsigned int outputs, bool wide,
+		    struct t6_vram_layout *l)
+{
+	u32 ram = ram_mb << 20;
+	u32 end = ram - T6_VRAM_RING - T6_VRAM_GAP;
+
+	memset(l, 0, sizeof(*l));
+	if (ram_mb < 20)		/* the vendor refuses this (F1.1) */
+		return;
+	if (outputs < 2) {
+		l->kind = T6_VRAM_ONE;
+		t6_vram_region(l, 0, 0, end);
+		return;
+	}
+	/*
+	 * The fixed split leaves output 1 almost nothing below about 52 MiB
+	 * (F1.8f). Own rule: use it only while output 1's slots still hold a
+	 * 1920x1080 NV12 frame, otherwise halves.
+	 */
+	if (wide && ram > T6_VRAM_SPLIT_B_TAIL &&
+	    ram - T6_VRAM_SPLIT_B_TAIL > T6_VRAM_SPLIT_B_START &&
+	    (ram - T6_VRAM_SPLIT_B_TAIL - T6_VRAM_SPLIT_B_START) / T6_VRAM_SLOTS >=
+	    T6_VRAM_SPLIT_MIN_SLOT) {
+		l->kind = T6_VRAM_SPLIT;
+		t6_vram_region(l, 0, 0, T6_VRAM_SPLIT_A_END);
+		t6_vram_region(l, 1, T6_VRAM_SPLIT_B_START,
+			       ram - T6_VRAM_SPLIT_B_TAIL);
+		return;
+	}
+	l->kind = T6_VRAM_HALF;
+	t6_vram_region(l, 0, 0, end / 2 - T6_VRAM_GAP);
+	t6_vram_region(l, 1, ALIGN(end / 2, 32), end);
+}
+
+const char *t6_vram_kind_name(enum t6_vram_kind kind)
+{
+	switch (kind) {
+	case T6_VRAM_SPLIT:
+		return "fixed split";
+	case T6_VRAM_HALF:
+		return "halves";
+	default:
+		return "one output";
+	}
+}
+
+/*
+ * Whether a @width x @height frame fits this output's memory: an NV12
+ * frame (0x30-byte header, then the planes, F1.9) one slot, a raw XRGB8888
+ * frame (single buffer) the region. True when the output has no layout
+ * share (experimental output 1 transports, unit tests).
+ */
+bool t6_head_frame_fits(const struct t6_head *head, int width, int height)
+{
+	u64 need;
+
+	if (head->transport == T6_HEAD_TRANSPORT_RAW) {
+		if (!head->region_size)
+			return true;
+		need = 0x30 + (u64)width * height * 4;
+		return need <= head->region_size;
+	}
+	if (!head->slot_size)
+		return true;
+	need = 0x30 + (u64)ALIGN(width, 16) * height * 3 / 2;
+	return need <= head->slot_size;
+}

@@ -337,6 +337,78 @@ static void t6_test_model_table(struct kunit *test)
 			   "reported by a user");
 }
 
+/* Device memory layout: the vendor's values from spec 1.3.0-large-modes F1.8 */
+static void t6_test_vram_layout(struct kunit *test)
+{
+	struct t6_vram_layout l;
+
+	/* one output: the whole area below the JPEG ring (F1.8a) */
+	t6_vram_layout(58, 1, false, &l);
+	KUNIT_EXPECT_EQ(test, l.kind, T6_VRAM_ONE);
+	KUNIT_EXPECT_EQ(test, l.slot[0][0], 0x0u);
+	KUNIT_EXPECT_EQ(test, l.slot[0][1], 0xFFFEC0u);	/* mct-linux's table */
+	KUNIT_EXPECT_EQ(test, l.slot[0][2], 0x1FFFD80u);
+	KUNIT_EXPECT_EQ(test, l.slot_size[1], 0u);
+	t6_vram_layout(48, 1, true, &l);	/* wide does not matter */
+	KUNIT_EXPECT_EQ(test, l.slot[0][1], 0xCAA960u);
+	KUNIT_EXPECT_EQ(test, l.slot[0][2], 0x19552C0u);
+	t6_vram_layout(64, 1, false, &l);
+	KUNIT_EXPECT_EQ(test, l.slot[0][1], 0x11FFEC0u);
+	KUNIT_EXPECT_EQ(test, l.slot[0][2], 0x23FFD80u);
+
+	/* two outputs, modes under 2560 wide: halves (F1.8b) */
+	t6_vram_layout(58, 2, false, &l);
+	KUNIT_EXPECT_EQ(test, l.kind, T6_VRAM_HALF);
+	KUNIT_EXPECT_EQ(test, l.slot[0][1], 0x7FFE00u);
+	KUNIT_EXPECT_EQ(test, l.slot[0][2], 0xFFFC00u);
+	KUNIT_EXPECT_EQ(test, l.slot[1][0], 0x17FFE00u);
+	KUNIT_EXPECT_EQ(test, l.slot[1][1], 0x1FFFD60u);
+	KUNIT_EXPECT_EQ(test, l.slot[1][2], 0x27FFCC0u);
+
+	/* two outputs, a mode 2560 or wider: fixed split (F1.8c) */
+	t6_vram_layout(58, 2, true, &l);
+	KUNIT_EXPECT_EQ(test, l.kind, T6_VRAM_SPLIT);
+	KUNIT_EXPECT_EQ(test, l.slot[0][1], 0xC55560u);
+	KUNIT_EXPECT_EQ(test, l.slot[0][2], 0x18AAAC0u);
+	KUNIT_EXPECT_EQ(test, l.slot[1][0], 0x2500400u);
+	KUNIT_EXPECT_EQ(test, l.slot[1][1], 0x29556C0u);
+	KUNIT_EXPECT_EQ(test, l.slot[1][2], 0x2DAA980u);
+	KUNIT_EXPECT_EQ(test, l.slot_size[1], 0x455280u);	/* the last, smallest */
+	/* too little memory for output 1 in the split: halves (own rule) */
+	t6_vram_layout(48, 2, true, &l);
+	KUNIT_EXPECT_EQ(test, l.kind, T6_VRAM_HALF);
+	/* below 20 MiB: nothing (F1.1) */
+	t6_vram_layout(16, 1, false, &l);
+	KUNIT_EXPECT_EQ(test, l.slot_size[0], 0u);
+}
+
+/* Which frames fit a slot (NV12) or the region (raw output 0) */
+static void t6_test_frame_fits(struct kunit *test)
+{
+	struct t6_head *head = t6_test_head(test);
+	struct t6_vram_layout l;
+
+	head->transport = T6_HEAD_TRANSPORT_NV12;
+	KUNIT_EXPECT_TRUE(test, t6_head_frame_fits(head, 3840, 2160));	/* no layout */
+
+	t6_vram_layout(58, 2, true, &l);
+	head->slot_size = l.slot_size[0];
+	KUNIT_EXPECT_TRUE(test, t6_head_frame_fits(head, 3840, 2160));
+	head->slot_size = l.slot_size[1];
+	KUNIT_EXPECT_TRUE(test, t6_head_frame_fits(head, 2048, 1152));
+	KUNIT_EXPECT_FALSE(test, t6_head_frame_fits(head, 2560, 1440));
+
+	t6_vram_layout(58, 2, false, &l);
+	head->slot_size = l.slot_size[0];
+	KUNIT_EXPECT_TRUE(test, t6_head_frame_fits(head, 2560, 1440));
+	KUNIT_EXPECT_FALSE(test, t6_head_frame_fits(head, 3840, 2160));
+
+	head->transport = T6_HEAD_TRANSPORT_RAW;
+	head->region_size = l.region_size[0];
+	KUNIT_EXPECT_TRUE(test, t6_head_frame_fits(head, 1920, 1200));
+	KUNIT_EXPECT_FALSE(test, t6_head_frame_fits(head, 3840, 2160));
+}
+
 /* NV12 picture for a w x h head: Y rows, then one UV row per row pair. */
 static u8 *t6_test_nv12(struct kunit *test, int w, int h)
 {
@@ -488,6 +560,8 @@ static struct kunit_case t6_drv_test_cases[] = {
 	KUNIT_CASE(t6_test_quirks_print),
 	KUNIT_CASE(t6_test_head_limits),
 	KUNIT_CASE(t6_test_model_table),
+	KUNIT_CASE(t6_test_vram_layout),
+	KUNIT_CASE(t6_test_frame_fits),
 	KUNIT_CASE(t6_test_diff_bands),
 	KUNIT_CASE(t6_test_fill_rect),
 	KUNIT_CASE(t6_test_pack_smaller_fb),
