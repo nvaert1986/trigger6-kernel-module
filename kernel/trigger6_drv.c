@@ -25,6 +25,7 @@
  * Copyright (C) 2026 Authentra / Ralph Friedman
  */
 
+#include <linux/pagemap.h>	/* fault_in_readable/writeable (bridge) */
 #include <linux/module.h>
 #include <linux/math64.h>
 #include <linux/fs.h>
@@ -966,7 +967,7 @@ static ssize_t t6_metrics_show(struct device *dev,
 			(long long)atomic64_read(&head->metrics.rect_bytes),
 			t6->usb2, t6->vblank);
 		len += sysfs_emit_at(buf, len,
-			"head%u commit_avg_us=%llu commit_last_us=%llu commit_max_us=%llu export_partial=%lld export_pixels=%lld bridge_overtaken=%lld\n",
+			"head%u commit_avg_us=%llu commit_last_us=%llu commit_max_us=%llu export_partial=%lld export_pixels=%lld bridge_overtaken=%lld bridge_faults=%lld\n",
 			head->output_idx,
 			div64_u64(t6_metrics_avg_ns(&head->metrics.commit_ns_total,
 						    &head->metrics.commit_samples), 1000),
@@ -974,7 +975,8 @@ static ssize_t t6_metrics_show(struct device *dev,
 			div64_u64(READ_ONCE(head->metrics.max_commit_ns), 1000),
 			(long long)atomic64_read(&head->metrics.export_partial),
 			(long long)atomic64_read(&head->metrics.export_pixels),
-			(long long)atomic64_read(&head->metrics.bridge_overtaken));
+			(long long)atomic64_read(&head->metrics.bridge_overtaken),
+			(long long)atomic64_read(&head->metrics.bridge_faults));
 		len += sysfs_emit_at(buf, len,
 			"head%u cursor_moves=%lld cursor_uploads=%lld cursor_cache_hits=%lld gamma_uploads=%lld\n",
 			head->output_idx,
@@ -3658,8 +3660,7 @@ static int t6_jpeg_misc_open(struct inode *inode, struct file *file)
 	struct t6_head *head = container_of(misc, struct t6_head, jpeg_miscdev);
 	struct t6_bridge_file *ctx;
 
-	/* write() copies the JPEG with vmemdup_user(): no wbuf needed */
-	ctx = t6_bridge_file_alloc(head, false);
+	ctx = t6_bridge_file_alloc(head);
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
 	drm_dev_get(&head->t6->drm);
@@ -3744,8 +3745,10 @@ static ssize_t t6_jpeg_misc_read(struct file *file, char __user *buf,
 	struct t6_bridge_file *ctx = file->private_data;
 	struct t6_head *head = ctx->head;
 	struct t6_device *t6 = head->t6;
-	int seq, ret, idx;
-	size_t frame_len;
+	unsigned int attempt;
+	u8 *bounce = NULL;
+	int seq = 0, ret, idx;
+	size_t frame_len = 0;
 
 	if (*ppos != 0)
 		return -ESPIPE;
@@ -3760,35 +3763,51 @@ static ssize_t t6_jpeg_misc_read(struct file *file, char __user *buf,
 		return ret;
 	if (mutex_lock_interruptible(&ctx->rlock))
 		return -ERESTARTSYS;
-	if (!drm_dev_enter(&t6->drm, &idx)) {
-		mutex_unlock(&ctx->rlock);
-		return -ENODEV;
-	}
-
-	/*
-	 * tx_lock is also held by t6_plane_atomic_update() while it swaps
-	 * fb_export_buf, so the buffer cannot be reused during the copy.
-	 * User memory is only touched after the locks (see t6_bridge_file).
-	 */
-	mutex_lock(&t6->tx_lock);
-	seq = atomic_read(&head->fb_export_seq);
-	frame_len = head->fb_export_len;
-	if (!head->fb_export_buf || !frame_len)
-		ret = -EAGAIN;
-	else if (len < frame_len || frame_len > ctx->rbuf_size)
-		ret = -EINVAL;
-	else
-		memcpy(ctx->rbuf, head->fb_export_buf, frame_len);
-	mutex_unlock(&t6->tx_lock);
-	drm_dev_exit(idx);
-
-	if (!ret) {
-		if (copy_to_user(buf, ctx->rbuf, frame_len)) {
-			ret = -EFAULT;
-		} else {
-			ctx->seen = seq;
-			ret = frame_len;
+	/* User memory never stalls the locks: see struct t6_bridge_file */
+	for (attempt = 0; ; attempt++) {
+		if (attempt == T6_BRIDGE_NOFAULT_TRIES) {
+			bounce = t6_bridge_bounce(&ctx->rbuf, &ctx->rbuf_size,
+						  head->tx_buf_size);
+			if (!bounce) {
+				ret = -ENOMEM;
+				break;
+			}
 		}
+		if (!drm_dev_enter(&t6->drm, &idx)) {
+			ret = -ENODEV;
+			break;
+		}
+		/*
+		 * tx_lock is also held by t6_plane_atomic_update() while it swaps
+		 * fb_export_buf, so the buffer cannot be reused during the copy.
+		 */
+		mutex_lock(&t6->tx_lock);
+		seq = atomic_read(&head->fb_export_seq);
+		frame_len = head->fb_export_len;
+		ret = 0;
+		if (!head->fb_export_buf || !frame_len)
+			ret = -EAGAIN;
+		else if (len < frame_len || (bounce && frame_len > ctx->rbuf_size))
+			ret = -EINVAL;
+		else if (bounce)
+			memcpy(bounce, head->fb_export_buf, frame_len);
+		else if (copy_to_user_nofault(buf, head->fb_export_buf, frame_len))
+			ret = T6_BRIDGE_FAULTED;
+		mutex_unlock(&t6->tx_lock);
+		drm_dev_exit(idx);
+		if (ret != T6_BRIDGE_FAULTED)
+			break;
+		atomic64_inc(&head->metrics.bridge_faults);
+		if (fault_in_writeable(buf, frame_len)) {
+			ret = -EFAULT;
+			break;
+		}
+	}
+	if (!ret && bounce && copy_to_user(buf, bounce, frame_len))
+		ret = -EFAULT;
+	if (!ret) {
+		ctx->seen = seq;
+		ret = frame_len;
 	}
 	mutex_unlock(&ctx->rlock);
 	return ret;

@@ -300,6 +300,7 @@ struct t6_head_metrics {
 	atomic64_t export_partial;	/* commits that copied only the damage */
 	atomic64_t export_pixels;	/* pixels those commits copied */
 	atomic64_t bridge_overtaken;	/* helper frames older than the kernel's own */
+	atomic64_t bridge_faults;	/* bridge copies retried after a missing page */
 	atomic64_t commit_samples;	/* primary plane update in the commit */
 	atomic64_t commit_ns_total;
 	u64 last_commit_ns;

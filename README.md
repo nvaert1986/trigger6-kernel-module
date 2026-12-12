@@ -654,10 +654,12 @@ for the mode tables of a JCA365 (`t6_modes`); what is done so far changes nothin
     largest mode it reports and the largest the driver offers.
 77. **`quirks=` module parameter**, in the style of `usb-storage`: no audio (`a`), no gamma tables (`g`) or output 0
     only (`f`) per adapter, without a rebuild.
-78. **Bridge copies outside the driver's locks** (finding 10 of the first code review). The helper's frames and the
-    experimental JPEG device's frames go through a buffer of the open file, so user memory is only touched with no
-    driver lock held. Before, a helper whose buffer faulted slowly could hold up commits, audio, mode sets and unplug
-    (only root can open the bridge since 1.2.1). Costs one extra copy per frame in the kernel.
+78. **User memory can no longer stall the driver** (finding 10 of the first code review). Before, a helper whose
+    buffer faulted slowly could hold up commits, audio, mode sets and unplug while the bridge copied a frame under the
+    driver's locks (only root can open the bridge since 1.2.1). Now the frames of the helper and of the experimental
+    JPEG device are copied with page faults switched off; a missing page ends the copy at once, is brought in with no
+    lock held, and the copy is retried. Only if that keeps failing does a frame go through a buffer of the open file.
+    Normally the first try works, so it costs nothing extra; `t6_metrics` counts the retries as `bridge_faults`.
 79. **Late helper frames are dropped** (finding 14). When the helper is too slow (more than 200 ms), the kernel converts
     the frame itself; a frame the helper writes after that is older and is now dropped instead of replacing the
     newer picture. `t6_metrics` counts these as `bridge_overtaken`. No helper change: it already sends the frame's
