@@ -9,7 +9,7 @@ Open an issue: <https://github.com/nvaert1986/trigger6-kernel-module/issues>. Th
 searchable record of reports and answers. For a bug, please include:
 
 * the driver version (`modinfo -F version trigger6`), kernel (`uname -r`) and distribution;
-* the adapter (`lsusb | grep 0711`), the monitor, and the USB port (USB 3 or USB 2); for an adapter other than the
+* the adapter (`lsusb | grep 0711`; only Trigger 6 adapters, `0711:56xx`, are supported), the monitor, and the USB port (USB 3 or USB 2); for an adapter other than the
   StarTech USB32HDES also `cat /sys/bus/usb/drivers/trigger6/*/t6_modes` (1.2.2-beta1 and newer);
 * the desktop session (Wayland or Xorg, which desktop) and whether `trigger6-fast` runs
   (`systemctl status 'trigger6-fast@*'`; 1.2.1-beta1 and older: `systemctl --user status trigger6-fast`);

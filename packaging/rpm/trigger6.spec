@@ -23,7 +23,9 @@ BuildRequires:  systemd-rpm-macros
 Out-of-tree DRM/KMS kernel module and a user-space helper for the MCT
 "T6 USB Station" chipset, as in the StarTech USB32HDES USB 3.0 to HDMI
 adapter (USB ID 0711:5601) and the j5create JCA365 dual HDMI adapter
-(USB ID 0711:561a).
+(USB ID 0711:561a); the j5create JUA254 (USB ID 0711:5600) is untested.
+Only Trigger 6 based adapters work: units with a Trigger 5 chip (USB IDs
+0711:58xx), as some USB32HDES units have, are not supported.
 
 %package -n trigger6-dkms
 Summary:        DRM/KMS driver for MCT Trigger 6 USB to HDMI adapters (DKMS)
@@ -40,8 +42,10 @@ Recommends:     trigger6-fast
 Out-of-tree kernel module for the MCT "T6 USB Station" chipset, as in the
 StarTech USB32HDES USB 3.0 to HDMI adapter (USB ID 0711:5601) and the
 j5create JCA365 dual HDMI adapter (USB ID 0711:561a): display, hardware
-cursor, gamma table and HDMI audio. DKMS builds it for every installed
-kernel that has kernel-devel installed.
+cursor, gamma table and HDMI audio. The j5create JUA254 (USB ID 0711:5600)
+is untested. Only Trigger 6 based adapters work: units with a Trigger 5
+chip (USB IDs 0711:58xx), as some USB32HDES units have, are not supported.
+DKMS builds it for every installed kernel that has kernel-devel installed.
 
 %package -n trigger6-fast
 Summary:        SIMD NV12 helper for the trigger6 USB display driver

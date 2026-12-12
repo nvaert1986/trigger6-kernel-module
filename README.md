@@ -1,10 +1,17 @@
 # MCT Trigger 6 (T6) USB display driver for Linux, release `1.2.2-beta1`
 
-An out-of-tree Linux DRM/KMS kernel driver and a small user-space helper for the
-MCT "T6 USB Station" chipset, as found in the **StarTech USB32HDES** USB 3.0 to HDMI adapter and, since
-1.2.2-beta1, the **j5create JCA365** dual HDMI adapter.
+An out-of-tree Linux DRM/KMS kernel driver and a small user-space helper for the MCT "T6 USB Station" (Trigger 6)
+chipset, as found in the Trigger 6 version of the **StarTech USB32HDES** USB 3.0 to HDMI adapter and, since
+1.2.2-beta1, the **j5create JCA365** dual HDMI adapter. Since 1.2.2-beta2 it also binds to the **j5create JUA254**
+(`0711:5600`), which has the same chip and firmware but is **untested** with this driver.
 This release reaches about **60 new frames per second at 1920x1080** on the tested
 setup, with a stable USB connection.
+
+> **Trigger 6 adapters only.** This driver works only with adapters built on the MCT **Trigger 6** chip (USB IDs
+> `0711:56xx`). Adapter makers do not always change the model name when they change the chip: some **StarTech
+> USB32HDES** units carry an older **Trigger 5** chip (T5-302, USB IDs `0711:58xx`), which speaks another protocol
+> and does **not** work with this driver. Check before installing: `lsusb | grep -i 0711` must show `0711:5601`
+> for the USB32HDES. See [Is my adapter a Trigger 6?](#is-my-adapter-a-trigger-6)
 
 [![Support new adapters on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/nvaert1986/goal?g=0)
 Donations buy other adapters with the MCT Trigger 6 chipset, so support for them can be added and tested on the real
@@ -72,7 +79,7 @@ hardware. See
 
 | Item | Value |
 |---|---|
-| Adapter | StarTech **USB32HDES**, reported as `MCT Corp. T6 USB Station` |
+| Adapter | StarTech **USB32HDES**, Trigger 6 version, reported as `MCT Corp. T6 USB Station` (units with a Trigger 5 chip do not work, see [Is my adapter a Trigger 6?](#is-my-adapter-a-trigger-6)) |
 | **USB ID** | **`0711:5601`** (`idVendor=0711`, `idProduct=5601`) |
 | Second adapter (tested by a user) | j5create **JCA365** dual HDMI, `0711:561a`, two outputs, 58 MB: see the row "JCA365 user test" below |
 | On-board memory reported by the device | 58 MB |
@@ -126,8 +133,26 @@ lsusb | grep -iE '0711:(5601|561a)'   # or: cat /sys/bus/usb/devices/*/idVendor
 Other T6-based adapters may work but are **not** validated. The code binds to `0711:5601` and, since 1.2.2-beta1,
 `0711:561a`.
 
-**Not every USB32HDES is a Trigger 6.** Some shops list the USB32HDES with a Trigger 5 chip (T5-302). That version
-uses another protocol and does not work with this driver. Check that `lsusb` shows `0711:5601` before installing.
+### Is my adapter a Trigger 6?
+
+MCT has made several generations of USB display chips, and the same adapter model can be sold with different ones.
+**Only the Trigger 6 is supported.** The USB ID tells them apart. The vendor's own Windows driver package assigns
+the IDs per chip like this:
+
+| Chip | USB IDs (`lsusb`) | Works with this driver |
+|---|---|---|
+| Trigger 6 | `0711:56xx` (the vendor's drivers list `0711:5600` to `0711:569F`), Insignia `19FF:5600` to `19FF:560F` | **Yes.** Tested: `0711:5601` (StarTech USB32HDES), `0711:561a` (j5create JCA365). Bound but untested: `0711:5600` (j5create JUA254). Other IDs: untested, see below |
+| Trigger 5 | `0711:58xx` | **No**, another protocol |
+| Trigger 1 and Trigger 2 | `0711:50xx` to `0711:55xx` | **No**, another protocol |
+
+**How to check.** Plug the adapter in and run `lsusb | grep -i 0711`. A Trigger 6 adapter shows `ID 0711:56xx`; the
+supported USB32HDES shows `ID 0711:5601 MCT Corp. T6 USB Station`. An ID starting with `0711:58` is a Trigger 5.
+With the driver installed, `lsusb -t` shows `Driver=trigger6` next to a supported adapter.
+
+**Buying a StarTech USB32HDES for Linux.** Some shops list the USB32HDES with a Trigger 5 chip (T5-302), and the box
+does not always say which chip is inside. Ask the seller for the chip or the USB ID, or buy where you can return it.
+A Trigger 5 unit is simply not bound (no `trigger6` lines in `dmesg`); adding its ID with `new_id` (below) does not
+make it work, because the chip speaks another protocol.
 
 **Trying another Trigger 6 adapter (untested, at your own risk).** The vendor's Windows driver lists the Trigger 6
 chip under `0711:5600` to `0711:561F`, `0711:5650` to `0711:565F` and, for Insignia, `19FF:5600` to `19FF:560F`.
@@ -514,6 +539,10 @@ Set one at load time with `modprobe trigger6 name=value`.
 
 ## Troubleshooting
 
+* **Nothing happens on plug-in (no `trigger6` lines in `dmesg`):** run `lsusb | grep -i 0711`. An ID starting with
+  `0711:58` is a Trigger 5 adapter, which this driver does not support (some StarTech USB32HDES units have one); see
+  [Is my adapter a Trigger 6?](#is-my-adapter-a-trigger-6). Another `0711:56xx` ID is a Trigger 6 that the driver
+  does not bind to by itself: try it with `new_id` as described in that section.
 * **No output / black screen after plug-in:** re-activate the output with `xrandr` (Xorg) or the display settings (Wayland). After a re-enumeration the device number changes, so the helper must pick up the new node (it does when restarted).
 * **Stutter when moving the mouse:** make sure `trigger6-fast` is actually running (`pgrep -a trigger6`). Without it you only get the in-kernel fallback.
 * **`insmod: File exists` / `rmmod: in use`:** unbind the interface first (see section A).
@@ -570,9 +599,12 @@ Set one at load time with `modprobe trigger6 name=value`.
   legacy gamma ioctl.
 * NV12 uses 4:2:0 colour, so tiny coloured text is slightly less sharp than RGB.
 * The reported FPS is the number of frames sent. It is not a camera or analyser measurement of visible frames.
-* Only the StarTech USB32HDES / `0711:5601` was tested here. The j5create JCA365 / `0711:561a` was tested by a user
-  ([issue #1](https://github.com/nvaert1986/trigger6-kernel-module/issues/1)). Other MCT T6 products (including the
-  4-output USB-C models in the upstream project) are not covered by these measurements.
+* Only Trigger 6 adapters are supported; Trigger 5 units (`0711:58xx`, including some StarTech USB32HDES) do not work.
+  Only the StarTech USB32HDES / `0711:5601` (Trigger 6 version) was tested here. The j5create JCA365 / `0711:561a` was
+  tested by a user ([issue #1](https://github.com/nvaert1986/trigger6-kernel-module/issues/1)). The j5create JUA254 /
+  `0711:5600` is bound since 1.2.2-beta2 but untested: it has the same chip, firmware revision (10.10), 58 MB of
+  memory and mode table as the j5create A8640H (`0711:5601`), according to other projects that support it. Other MCT
+  T6 products (including the 4-output USB-C models in the upstream project) are not covered by these measurements.
 * Two-output adapters (JCA365): output 1 always uses the driver's own NV12 conversion (`trigger6-fast` serves
   output 0 only), so it is slower; HDMI audio goes to output 0 only; both outputs are limited to 1920x1200, although
   j5create rates the JCA365 for 3840x2160 at 30 Hz on one port. Larger modes need larger buffers and another layout of
@@ -593,7 +625,9 @@ This driver supports the adapter it was written and tested on, the maintainer's 
 in detail (the j5create JCA365): a driver for a USB display adapter can only be made to work reliably with the device
 on the desk, or with someone who has it and tests carefully. Other adapters with the MCT Trigger 6 chipset,
 sold under other brands and models, can differ in USB ID, firmware and outputs, so each one needs its own testing.
-Only Trigger 6 based adapters are in scope.
+Only Trigger 6 based adapters are in scope: Trigger 5 and older chips (USB IDs `0711:50xx` to `0711:55xx` and
+`0711:58xx`, see [Is my adapter a Trigger 6?](#is-my-adapter-a-trigger-6)) use another protocol and would need a
+separate driver.
 
 [![Support new adapters on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/nvaert1986/goal?g=0)
 
