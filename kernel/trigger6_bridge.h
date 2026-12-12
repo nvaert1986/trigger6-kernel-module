@@ -4,10 +4,61 @@
 struct t6_bridge_packet {
 	__le32 magic, width, height, stride, sequence, format, length, reserved;
 } __packed;
+/*
+ * Per open file. User memory is only touched outside the driver's locks
+ * and outside drm_dev_enter(): a helper whose buffer faults slowly (or
+ * never, on a stalled FUSE mapping) then blocks only its own file, not
+ * commits, audio, mode sets or unplug. The frame goes through rbuf/wbuf
+ * instead; rlock/wlock only serialise threads sharing this file.
+ */
 struct t6_bridge_file {
 	struct t6_head *head;
 	int seen;
+	struct mutex rlock, wlock;
+	u8 *rbuf, *wbuf;
+	size_t rbuf_size, wbuf_size;
 };
+
+/* NV12 of the largest picture the bridge accepts */
+#define T6_BRIDGE_NV12_MAX \
+	((size_t)ALIGN(T6_MAX_WIDTH, 16) * T6_MAX_HEIGHT * 3 / 2)
+
+static struct t6_bridge_file *t6_bridge_file_alloc(struct t6_head *head,
+						   bool nv12_in)
+{
+	struct t6_bridge_file *ctx;
+
+	if (!head->tx_buf_size)
+		return ERR_PTR(-ENODEV);
+	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
+	if (!ctx)
+		return ERR_PTR(-ENOMEM);
+	mutex_init(&ctx->rlock);
+	mutex_init(&ctx->wlock);
+	ctx->rbuf_size = head->tx_buf_size;
+	ctx->rbuf = kvmalloc(ctx->rbuf_size, GFP_KERNEL);
+	if (nv12_in) {
+		ctx->wbuf_size = T6_BRIDGE_NV12_MAX;
+		ctx->wbuf = kvmalloc(ctx->wbuf_size, GFP_KERNEL);
+	}
+	if (!ctx->rbuf || (nv12_in && !ctx->wbuf)) {
+		kvfree(ctx->rbuf);
+		kvfree(ctx->wbuf);
+		kfree(ctx);
+		return ERR_PTR(-ENOMEM);
+	}
+	ctx->head = head;
+	return ctx;
+}
+
+static void t6_bridge_file_free(struct t6_bridge_file *ctx)
+{
+	kvfree(ctx->rbuf);
+	kvfree(ctx->wbuf);
+	mutex_destroy(&ctx->rlock);
+	mutex_destroy(&ctx->wlock);
+	kfree(ctx);
+}
 
 static int t6_bridge_open(struct inode *inode, struct file *file)
 {
@@ -17,13 +68,12 @@ static int t6_bridge_open(struct inode *inode, struct file *file)
 
 	if (atomic_cmpxchg(&head->bridge_open, 0, 1))
 		return -EBUSY;
-	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
-	if (!ctx) {
+	ctx = t6_bridge_file_alloc(head, true);
+	if (IS_ERR(ctx)) {
 		atomic_set(&head->bridge_open, 0);
-		return -ENOMEM;
+		return PTR_ERR(ctx);
 	}
 	drm_dev_get(&head->t6->drm);
-	ctx->head = head;
 	file->private_data = ctx;
 	WRITE_ONCE(head->bridge_heartbeat, jiffies);
 	return 0;
@@ -40,7 +90,7 @@ static int t6_bridge_release(struct inode *inode, struct file *file)
 	atomic_set(&head->bridge_open, 0);
 	mutex_unlock(&head->t6->tx_lock);
 	drm_dev_put(&head->t6->drm);
-	kfree(ctx);
+	t6_bridge_file_free(ctx);
 	return 0;
 }
 
@@ -61,8 +111,12 @@ static ssize_t t6_bridge_read(struct file *file, char __user *buf,
 	WRITE_ONCE(head->bridge_waiting, false);
 	if (ret)
 		return ret;
-	if (!drm_dev_enter(&t6->drm, &idx))
-		return -ENODEV;
+	if (mutex_lock_interruptible(&ctx->rlock))
+		return -ERESTARTSYS;
+	if (!drm_dev_enter(&t6->drm, &idx)) {
+		ret = -ENODEV;
+		goto out_rlock;
+	}
 	mutex_lock(&t6->tx_lock);
 	sequence = atomic_read(&head->fb_export_seq);
 	bytes = head->fb_export_len;
@@ -74,6 +128,10 @@ static ssize_t t6_bridge_read(struct file *file, char __user *buf,
 		ret = -EMSGSIZE;
 		goto out;
 	}
+	if (bytes > ctx->rbuf_size) {
+		ret = -EINVAL;
+		goto out;
+	}
 	memset(&packet, 0, sizeof(packet));
 	packet.magic = cpu_to_le32(T6_BRIDGE_MAGIC);
 	packet.width = cpu_to_le32(head->fb_export_width);
@@ -82,18 +140,25 @@ static ssize_t t6_bridge_read(struct file *file, char __user *buf,
 	packet.sequence = cpu_to_le32(sequence);
 	packet.format = cpu_to_le32(T6_FMT_RGB32);
 	packet.length = cpu_to_le32(bytes);
-	/* Producer uses this mutex too: copy_to_user never sees a reused buffer. */
+	/* The producer holds tx_lock too: this copy never sees a reused buffer. */
+	memcpy(ctx->rbuf, head->fb_export_buf, bytes);
+	ret = 0;
+out:
+	mutex_unlock(&t6->tx_lock);
+	drm_dev_exit(idx);
+	if (ret)
+		goto out_rlock;
+	/* User memory only now, with no driver lock held */
 	if (copy_to_user(buf, &packet, sizeof(packet)) ||
-	    copy_to_user(buf + sizeof(packet), head->fb_export_buf, bytes)) {
+	    copy_to_user(buf + sizeof(packet), ctx->rbuf, bytes)) {
 		ret = -EFAULT;
-		goto out;
+		goto out_rlock;
 	}
 	ctx->seen = sequence;
 	WRITE_ONCE(head->bridge_heartbeat, jiffies);
 	ret = sizeof(packet) + bytes;
-out:
-	mutex_unlock(&t6->tx_lock);
-	drm_dev_exit(idx);
+out_rlock:
+	mutex_unlock(&ctx->rlock);
 	return ret;
 }
 
@@ -120,8 +185,16 @@ static ssize_t t6_bridge_write(struct file *file, const char __user *buf,
 	    (width & 1) || (height & 1) || le32_to_cpu(packet.stride) != pitch)
 		return -EINVAL;
 	bytes = pitch * height * 3 / 2;
-	if (le32_to_cpu(packet.length) != bytes || len != sizeof(packet) + bytes)
+	if (le32_to_cpu(packet.length) != bytes || len != sizeof(packet) + bytes ||
+	    bytes > ctx->wbuf_size)
 		return -EINVAL;
+	if (mutex_lock_interruptible(&ctx->wlock))
+		return -ERESTARTSYS;
+	/* User memory first, with no driver lock held (see t6_bridge_file) */
+	if (copy_from_user(ctx->wbuf, buf + sizeof(packet), bytes)) {
+		ret = -EFAULT;
+		goto out_wlock;
+	}
 	mutex_lock(&t6->io_lock);
 	if (!drm_dev_enter(&t6->drm, &idx)) {
 		ret = -ENODEV;
@@ -140,16 +213,24 @@ static ssize_t t6_bridge_write(struct file *file, const char __user *buf,
 		ret = -ESTALE;
 		goto out_exit;
 	}
+	/*
+	 * The kernel already showed a newer picture itself while the helper
+	 * was too slow (t6_bridge_export): this older frame must not replace
+	 * it. The helper copies the sequence of the frame it read.
+	 */
+	if ((s32)(le32_to_cpu(packet.sequence) -
+		  (u32)atomic_read(&head->bridge_min_seq)) < 0) {
+		atomic64_inc(&head->metrics.bridge_overtaken);
+		ret = -ESTALE;
+		goto out_exit;
+	}
 	if (bytes + sizeof(struct t6_flip_header) + T6_JPEG_PADDING_SIZE >
 	    head->jpeg_staging_size) {
 		ret = -EINVAL;
 		goto out_exit;
 	}
-	if (copy_from_user(head->jpeg_staging + sizeof(struct t6_flip_header),
-			   buf + sizeof(packet), bytes)) {
-		ret = -EFAULT;
-		goto out_exit;
-	}
+	memcpy(head->jpeg_staging + sizeof(struct t6_flip_header), ctx->wbuf,
+	       bytes);
 	memset(head->jpeg_staging + sizeof(struct t6_flip_header) + bytes,
 	       0, T6_JPEG_PADDING_SIZE);
 	ret = t6_send_prepared_nv12(t6, head, bytes);
@@ -163,6 +244,8 @@ out_exit:
 	drm_dev_exit(idx);
 out:
 	mutex_unlock(&t6->io_lock);
+out_wlock:
+	mutex_unlock(&ctx->wlock);
 	return ret ? ret : len;
 }
 
@@ -254,6 +337,14 @@ static bool t6_bridge_export(struct t6_head *head, const void *pixels, u32 strid
 		head->fb_export_len = (size_t)head->width * head->height * 4;
 		atomic_inc(&head->fb_export_seq);
 	}
+	/*
+	 * The kernel converts this picture itself: a frame the helper still
+	 * writes later is older and is dropped (t6_bridge_write). That is the
+	 * frames before this one, or with a failed copy also the last one.
+	 */
+	if (ret || !alive)
+		atomic_set(&head->bridge_min_seq,
+			   atomic_read(&head->fb_export_seq) + (ret ? 1 : 0));
 	mutex_unlock(&t6->tx_lock);
 	drm_dev_exit(idx);
 	if (!ret)

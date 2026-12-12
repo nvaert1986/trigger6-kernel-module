@@ -240,6 +240,103 @@ static void t6_test_head_mode_valid(struct kunit *test)
 	KUNIT_EXPECT_NE(test, t6_head_mode_valid(head, &m), MODE_OK);
 }
 
+/* quirks=VID:PID:FLAGS[,...]: the first valid entry for the adapter counts */
+static void t6_test_quirks_lookup(struct kunit *test)
+{
+	u32 q = 0x80;
+
+	KUNIT_EXPECT_FALSE(test, t6_quirks_lookup("", 0x0711, 0x561a, &q));
+	KUNIT_EXPECT_FALSE(test, t6_quirks_lookup(NULL, 0x0711, 0x561a, &q));
+	KUNIT_EXPECT_FALSE(test, t6_quirks_lookup("0711:5601:a", 0x0711, 0x561a, &q));
+	KUNIT_EXPECT_EQ(test, q, 0x80u);	/* untouched without a match */
+
+	KUNIT_EXPECT_TRUE(test, t6_quirks_lookup("0711:561a:fg", 0x0711, 0x561a, &q));
+	KUNIT_EXPECT_EQ(test, q, (u32)(T6_QUIRK_FIRST_OUTPUT | T6_QUIRK_NO_GAMMA));
+	/* empty flags: none, replacing the model's quirks */
+	KUNIT_EXPECT_TRUE(test, t6_quirks_lookup("0711:5601:a,0711:561a:", 0x0711, 0x561a, &q));
+	KUNIT_EXPECT_EQ(test, q, 0u);
+	KUNIT_EXPECT_TRUE(test, t6_quirks_lookup("0711:561A:a,0711:561a:g", 0x0711, 0x561a, &q));
+	KUNIT_EXPECT_EQ(test, q, (u32)T6_QUIRK_NO_AUDIO);
+	/* invalid entries are skipped: bad ID, unknown flag, missing field, too long */
+	KUNIT_EXPECT_TRUE(test, t6_quirks_lookup("zz:561a:a,0711:561a:x,0711:561a,,"
+						 "0711:561a:aaaaaaaaaaaaaaaaaaaaaaaaa,0711:561a:g",
+						 0x0711, 0x561a, &q));
+	KUNIT_EXPECT_EQ(test, q, (u32)T6_QUIRK_NO_GAMMA);
+	KUNIT_EXPECT_FALSE(test, t6_quirks_lookup("10711:561a:a", 0x0711, 0x561a, &q));
+}
+
+static void t6_test_quirks_print(struct kunit *test)
+{
+	char b[8];
+
+	KUNIT_EXPECT_EQ(test, t6_quirks_print(0, b, sizeof(b)), 1);
+	KUNIT_EXPECT_STREQ(test, b, "-");
+	KUNIT_EXPECT_EQ(test, t6_quirks_print(T6_QUIRK_ALL, b, sizeof(b)), 3);
+	KUNIT_EXPECT_STREQ(test, b, "agf");
+	KUNIT_EXPECT_EQ(test, t6_quirks_print(T6_QUIRK_FIRST_OUTPUT, b, sizeof(b)), 1);
+	KUNIT_EXPECT_STREQ(test, b, "f");
+	KUNIT_EXPECT_EQ(test, t6_quirks_print(T6_QUIRK_ALL, b, 2), 1);
+	KUNIT_EXPECT_STREQ(test, b, "a");
+}
+
+/*
+ * Per-output limits: the driver's cap, lowered (never raised) by the model
+ * entry, and used by the mode check.
+ */
+static void t6_test_head_limits(struct kunit *test)
+{
+	static const struct t6_model model = {
+		.name = "test",
+		.max_width = { 4096, 1280 },
+		.max_height = { 2160, 1024 },
+	};
+	struct t6_head *head = t6_test_head(test);
+	struct drm_display_mode mode = { }, m;
+
+	/* not set yet: the cap */
+	KUNIT_EXPECT_EQ(test, t6_head_max_width(head), (u16)T6_MAX_WIDTH);
+	KUNIT_EXPECT_EQ(test, t6_head_max_height(head), (u16)T6_MAX_HEIGHT);
+	t6_head_set_limits(head);
+	KUNIT_EXPECT_EQ(test, head->max_width, (u16)T6_MAX_WIDTH);
+
+	head->t6->model = &model;
+	head->output_idx = 0;
+	t6_head_set_limits(head);	/* above the cap: the cap */
+	KUNIT_EXPECT_EQ(test, head->max_width, (u16)T6_MAX_WIDTH);
+	KUNIT_EXPECT_EQ(test, head->max_height, (u16)T6_MAX_HEIGHT);
+	head->output_idx = 1;
+	t6_head_set_limits(head);
+	KUNIT_EXPECT_EQ(test, head->max_width, 1280);
+	KUNIT_EXPECT_EQ(test, head->max_height, 1024);
+
+	t6_blob_to_mode(t6_mode_1080p, &mode);
+	KUNIT_EXPECT_NE(test, t6_head_mode_valid(head, &mode), MODE_OK);
+	t6_blob_to_mode(t6_mode_720p, &m);
+	KUNIT_EXPECT_EQ(test, t6_head_mode_valid(head, &m), MODE_OK);
+}
+
+/* Every ID has a model entry with a name and only known quirks. */
+static void t6_test_model_table(struct kunit *test)
+{
+	const struct usb_device_id *id;
+	unsigned int n = 0;
+
+	for (id = t6_ids; id->idVendor; id++, n++) {
+		const struct t6_model *m = (const struct t6_model *)id->driver_info;
+
+		KUNIT_ASSERT_NOT_NULL(test, m);
+		KUNIT_EXPECT_NOT_NULL(test, m->name);
+		KUNIT_EXPECT_EQ(test, m->quirks & ~T6_QUIRK_ALL, 0u);
+		KUNIT_EXPECT_LE(test, (int)m->status, (int)T6_MODEL_TESTED);
+	}
+	KUNIT_EXPECT_EQ(test, n, 2u);
+	KUNIT_EXPECT_PTR_EQ(test, (const struct t6_model *)t6_ids[0].driver_info,
+			    &t6_model_usb32hdes);
+	KUNIT_EXPECT_EQ(test, t6_ids[1].idProduct, (u16)T6_PID_DUAL);
+	KUNIT_EXPECT_STREQ(test, t6_model_status_name(T6_MODEL_REPORTED),
+			   "reported by a user");
+}
+
 /* NV12 picture for a w x h head: Y rows, then one UV row per row pair. */
 static u8 *t6_test_nv12(struct kunit *test, int w, int h)
 {
@@ -387,6 +484,10 @@ static struct kunit_case t6_drv_test_cases[] = {
 	KUNIT_CASE(t6_test_edid_base_block_valid),
 	KUNIT_CASE(t6_test_monitor_name),
 	KUNIT_CASE(t6_test_head_mode_valid),
+	KUNIT_CASE(t6_test_quirks_lookup),
+	KUNIT_CASE(t6_test_quirks_print),
+	KUNIT_CASE(t6_test_head_limits),
+	KUNIT_CASE(t6_test_model_table),
 	KUNIT_CASE(t6_test_diff_bands),
 	KUNIT_CASE(t6_test_fill_rect),
 	KUNIT_CASE(t6_test_pack_smaller_fb),

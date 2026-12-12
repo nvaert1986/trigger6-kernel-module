@@ -1,4 +1,5 @@
-trigger6-y := trigger6_drv.o trigger6_connector.o trigger6_codec.o
+trigger6-y := trigger6_drv.o trigger6_connector.o trigger6_codec.o \
+	      trigger6_model.o
 # HDMI audio needs ALSA PCM; without it the display works as before.
 ifneq ($(CONFIG_SND_PCM),)
 trigger6-y += trigger6_audio.o

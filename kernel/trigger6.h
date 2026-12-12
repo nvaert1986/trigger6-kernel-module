@@ -18,6 +18,7 @@
 #ifndef _TRIGGER6_H_
 #define _TRIGGER6_H_
 
+#include <linux/bits.h>
 #include <linux/usb.h>
 #include <linux/mutex.h>
 #include <linux/miscdevice.h>
@@ -298,6 +299,7 @@ struct t6_head_metrics {
 	atomic64_t rect_bytes;
 	atomic64_t export_partial;	/* commits that copied only the damage */
 	atomic64_t export_pixels;	/* pixels those commits copied */
+	atomic64_t bridge_overtaken;	/* helper frames older than the kernel's own */
 	atomic64_t commit_samples;	/* primary plane update in the commit */
 	atomic64_t commit_ns_total;
 	u64 last_commit_ns;
@@ -378,6 +380,10 @@ struct t6_head {
 	/* This output's own mode table (request 0x89), entries as read */
 	u8 *mode_table;
 	unsigned int mode_count;
+	/* Largest mode in that table (by area), for t6_modes; 0 = no table */
+	u16 table_max_width, table_max_height;
+	/* Largest mode offered on this output: driver cap and model limit */
+	u16 max_width, max_height;
 	u32 last_done_fence;	/* from flip-done events */
 	u32 frame_seq;
 	u8 edid_data[T6_EDID_MAX_BLOCKS * 128];
@@ -480,6 +486,11 @@ struct t6_head {
 	atomic_t bridge_open;
 	unsigned long bridge_heartbeat;
 	bool bridge_waiting;	/* helper is blocked in read(), waiting for a frame */
+	/*
+	 * Frames older than this sequence were overtaken by a picture the
+	 * kernel converted itself (helper too slow): a late write is dropped.
+	 */
+	atomic_t bridge_min_seq;
 
 	/* Keepalive for monitor stability */
 	struct timer_list keepalive_timer;
@@ -490,6 +501,8 @@ struct t6_head {
 	size_t last_jpeg_cap;
 	int io_last_error;
 };
+
+struct t6_model;
 
 /*
  * Per-device state.
@@ -514,6 +527,9 @@ struct t6_device {
 	/* The raw device information block (0xB3), for t6_modes */
 	u8 device_info[T6_DEVICE_INFO_SIZE];
 	bool device_info_valid;
+	/* Model table entry (generic for an ID added with new_id) and quirks */
+	const struct t6_model *model;
+	u32 quirks;
 
 	/* Interrupt IN endpoint (0x83): flip-done and other device events */
 	struct urb *int_urb;
@@ -647,6 +663,45 @@ bool t6_timing_matches_mode(const u8 *blob, const struct drm_display_mode *mode)
 u32 t6_head_max_clock(const struct t6_head *head);
 bool t6_head_find_timing(struct t6_head *head,
 			 const struct drm_display_mode *mode, u8 *out);
+
+/*
+ * Adapter models (trigger6_model.c). The driver takes what the chip reports
+ * (outputs, mode tables, audio, feature level); an entry only adds what the
+ * chip cannot say: a lower limit per output or a quirk. Code checks limits
+ * and quirk flags, never the model.
+ */
+enum t6_model_status {
+	T6_MODEL_UNTESTED,	/* recognised, never confirmed */
+	T6_MODEL_REPORTED,	/* confirmed by a user */
+	T6_MODEL_TESTED,	/* run on the adapter by the maintainer */
+};
+
+#define T6_QUIRK_NO_AUDIO	BIT(0)	/* 'a': no sound card */
+#define T6_QUIRK_NO_GAMMA	BIT(1)	/* 'g': no gamma tables */
+#define T6_QUIRK_FIRST_OUTPUT	BIT(2)	/* 'f': drive output 0 only */
+#define T6_QUIRK_ALL		(T6_QUIRK_NO_AUDIO | T6_QUIRK_NO_GAMMA | \
+				 T6_QUIRK_FIRST_OUTPUT)
+
+struct t6_model {
+	const char *name;
+	enum t6_model_status status;
+	/* Largest mode per output; 0 = the driver's cap */
+	u16 max_width[T6_OUTPUT_COUNT];
+	u16 max_height[T6_OUTPUT_COUNT];
+	u32 quirks;
+};
+
+extern const struct t6_model t6_model_generic;
+extern const struct t6_model t6_model_usb32hdes;
+extern const struct t6_model t6_model_jca365;
+extern const struct usb_device_id t6_ids[];
+const char *t6_model_status_name(enum t6_model_status status);
+bool t6_quirks_lookup(const char *list, u16 vid, u16 pid, u32 *quirks);
+int t6_quirks_print(u32 quirks, char *buf, size_t size);
+void t6_model_init(struct t6_device *t6, const struct usb_device_id *id);
+void t6_head_set_limits(struct t6_head *head);
+u16 t6_head_max_width(const struct t6_head *head);
+u16 t6_head_max_height(const struct t6_head *head);
 
 /* connector */
 int t6_connector_init(struct t6_device *t6, struct t6_head *head);

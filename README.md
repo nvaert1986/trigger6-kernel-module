@@ -482,9 +482,12 @@ cat /sys/bus/usb/devices/*:1.0/t6_metrics        # frames, bytes, bulk errors, t
 cat /sys/bus/usb/devices/*:1.0/t6_modes          # what the adapter reports (since 1.2.2-beta1)
 ```
 
-`t6_modes` shows the adapter's device information block as hex (`device_info`), the number of outputs and the
-driver's size limit, then each output's mode table, one mode per line: output, `WIDTHxHEIGHT@REFRESH` and the pixel
-clock in kHz. Modes above the limit are listed as well, but not offered.
+`t6_modes` shows the adapter's USB ID and revision (`adapter`), the model entry the driver uses with its test status
+and quirks (`model`, see [Adapter models and quirks](#adapter-models-and-quirks)), the device information block as hex
+(`device_info`), the number of outputs and the driver's size limit, then per output the number of modes, the largest
+mode the output reports and the largest one the driver offers on it, followed by its mode table, one mode per line:
+output, `WIDTHxHEIGHT@REFRESH` and the pixel clock in kHz. Modes above an output's limit are listed as well, but not
+offered. (The `adapter`, `model`, `largest` and `offered` fields are new in 1.3.0.)
 
 ## Module parameters
 
@@ -503,6 +506,7 @@ clock in kHz. Modes above the limit are listed as well, but not offered.
 | `audio` | `1` | Offer HDMI audio as an ALSA sound card when the adapter supports it; `0` leaves it out (load time only) |
 | `audio_lead_ms` | `90` | How far ahead of playback HDMI audio is sent (20-500 ms); also the latency the sound card reports |
 | `keepalive_ms` | `0` | Resend the last frame after this many idle ms (100-10000); `0` (default since 1.0.4) sends nothing while the picture is static. Set `2000` (the old default) if a monitor blanks a static picture |
+| `quirks` | empty | Quirks per adapter, `VID:PID:FLAGS[,...]` (load time only); see [Adapter models and quirks](#adapter-models-and-quirks) |
 
 Set one at load time with `modprobe trigger6 name=value`.
 
@@ -600,6 +604,34 @@ prints for it (MCT adapters show `ID 0711:xxxx`), and, after trying it as descri
 [Tested configuration](#tested-configuration), the output of `cat /sys/bus/usb/drivers/trigger6/*/t6_modes`.
 The most requested adapters come first.
 
+### Adapter models and quirks
+
+The driver works from what the adapter's chip reports about itself: the number of outputs, each output's mode table,
+the HDMI audio format and the firmware's feature level. A small model table (`kernel/trigger6_model.c`) adds only what
+the chip cannot report: a name and test status, a lower size limit for an output, or a quirk. The code checks limits and
+quirk flags, never which model it is, so a new adapter usually needs nothing more than its USB ID in that table.
+
+| USB ID | Model entry | Status |
+|---|---|---|
+| `0711:5601` | single HDMI (StarTech USB32HDES) | tested |
+| `0711:561a` | dual HDMI (j5create JCA365) | reported by a user |
+| other (added with `new_id`) | generic: what the chip reports, within the driver's limits | untested |
+
+The kernel log names the entry at probe (`Adapter 0711:561a rev 10.10: dual HDMI (j5create JCA365) (reported by a
+user); quirks -`), and `t6_modes` shows it too.
+
+To try a quirk without a rebuild, load the module with `quirks=VID:PID:FLAGS`, several adapters separated by commas.
+The flags replace the model entry's quirks for that adapter; empty flags mean none:
+
+| Flag | Effect |
+|---|---|
+| `a` | No HDMI audio sound card |
+| `g` | No gamma tables, even if the firmware's feature level offers them |
+| `f` | Drive output 0 only on a two-output adapter |
+
+For example `modprobe trigger6 quirks=0711:561a:f`, or permanently in `/etc/modprobe.d/trigger6.conf` as
+`options trigger6 quirks=0711:561a:f`. Please report it in an issue when a quirk helps, so it can go into the table.
+
 ## Reporting problems and contributing
 
 * **Bugs and feature requests:** [GitHub issues](https://github.com/nvaert1986/trigger6-kernel-module/issues). What to
@@ -610,6 +642,26 @@ The most requested adapters come first.
   and how to run the tests (`make check`).
 
 ## Changelog
+
+### 1.3.0 (in development)
+
+Work on the `release/1.3.0` branch, not released. Higher resolutions (above 1920x1200) are the goal of 1.3.0 and wait
+for the mode tables of a JCA365 (`t6_modes`); what is done so far changes nothing for the two supported adapters:
+
+76. **Adapter models.** A model table with a name, test status, per-output size limits and quirks per USB ID
+    (`kernel/trigger6_model.c`); an adapter without an entry gets a generic one. The kernel log and `t6_modes` name the
+    entry. Each output now has its own size limit (still 1920x1200 at most), and `t6_modes` shows per output the
+    largest mode it reports and the largest the driver offers.
+77. **`quirks=` module parameter**, in the style of `usb-storage`: no audio (`a`), no gamma tables (`g`) or output 0
+    only (`f`) per adapter, without a rebuild.
+78. **Bridge copies outside the driver's locks** (finding 10 of the first code review). The helper's frames and the
+    experimental JPEG device's frames go through a buffer of the open file, so user memory is only touched with no
+    driver lock held. Before, a helper whose buffer faulted slowly could hold up commits, audio, mode sets and unplug
+    (only root can open the bridge since 1.2.1). Costs one extra copy per frame in the kernel.
+79. **Late helper frames are dropped** (finding 14). When the helper is too slow (more than 200 ms), the kernel converts
+    the frame itself; a frame the helper writes after that is older and is now dropped instead of replacing the
+    newer picture. `t6_metrics` counts these as `bridge_overtaken`. No helper change: it already sends the frame's
+    sequence number back.
 
 ### 1.2.2-beta1 (2026-12-12)
 

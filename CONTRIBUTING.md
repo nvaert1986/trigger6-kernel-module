@@ -32,6 +32,8 @@ Send a pull request against `main`. Requirements for a change to be accepted:
 * **Supported kernels:** 6.8 and newer (CI builds against 6.8, 6.12 and the newest kernel). Kernel API differences
   are detected in `kernel/Kbuild` from the target headers, in the style of the existing checks (no version number
   comparisons).
+* **New adapters and adapter differences:** add the USB ID with a model entry in `kernel/trigger6_model.c`. Code
+  checks the per-output limits and quirk flags, never the model (see "Adapter models and quirks" in the README).
 * **One logical change per commit**, with a message that says why the change is made. Mention which hardware you
   tested on (adapter, monitor, distribution, desktop session), or that you could not test on hardware.
 * **No personal data** in code, tests or commit messages: use invented example data.
