@@ -17,7 +17,7 @@ license=('GPL-2.0-only')
 makedepends=('gcc' 'dkms' 'libyuv')
 options=('!debug')
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$_upver.tar.gz")
-sha256sums=('32229c418e80b58068e0101aca0f6ff07fafeffdcd338ef800c2fbb08a84854c')
+sha256sums=('ef16836b7d06b8e909c3df3d563a7d3b0bff45d53e6edb8d4c1215bad620421b')
 
 build() {
 	cd "trigger6-kernel-module-$_upver"
