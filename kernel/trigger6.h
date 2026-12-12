@@ -48,6 +48,8 @@
 #define T6_VID			0x0711
 #define T6_PID			0x5601	/* single HDMI, e.g. StarTech USB32HDES */
 #define T6_PID_DUAL		0x561a	/* dual HDMI, e.g. j5create JCA365 */
+/* single HDMI, e.g. j5create JUA254: same chip and firmware as 0x5601, untested */
+#define T6_PID_5600		0x5600
 
 /* USB endpoints */
 #define T6_EP_BULK_OUT		0x02
@@ -728,6 +730,7 @@ struct t6_model {
 extern const struct t6_model t6_model_generic;
 extern const struct t6_model t6_model_usb32hdes;
 extern const struct t6_model t6_model_jca365;
+extern const struct t6_model t6_model_jua254;
 extern const struct usb_device_id t6_ids[];
 const char *t6_model_status_name(enum t6_model_status status);
 bool t6_quirks_lookup(const char *list, u16 vid, u16 pid, u32 *quirks);

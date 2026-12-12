@@ -329,10 +329,13 @@ static void t6_test_model_table(struct kunit *test)
 		KUNIT_EXPECT_EQ(test, m->quirks & ~T6_QUIRK_ALL, 0u);
 		KUNIT_EXPECT_LE(test, (int)m->status, (int)T6_MODEL_TESTED);
 	}
-	KUNIT_EXPECT_EQ(test, n, 2u);
+	KUNIT_EXPECT_EQ(test, n, 3u);
 	KUNIT_EXPECT_PTR_EQ(test, (const struct t6_model *)t6_ids[0].driver_info,
 			    &t6_model_usb32hdes);
 	KUNIT_EXPECT_EQ(test, t6_ids[1].idProduct, (u16)T6_PID_DUAL);
+	KUNIT_EXPECT_PTR_EQ(test, (const struct t6_model *)t6_ids[2].driver_info,
+			    &t6_model_jua254);
+	KUNIT_EXPECT_EQ(test, t6_model_jua254.status, T6_MODEL_UNTESTED);
 	KUNIT_EXPECT_STREQ(test, t6_model_status_name(T6_MODEL_REPORTED),
 			   "reported by a user");
 }

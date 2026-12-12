@@ -46,11 +46,23 @@ const struct t6_model t6_model_jca365 = {
 	.status = T6_MODEL_REPORTED,
 };
 
+/*
+ * Same chip, firmware revision (10.10), 58 MB and mode table as the
+ * j5create A8640H (0x5601), per mct-linux and jua254-linux-driver (facts
+ * only); nothing there needs special handling in what this driver uses.
+ */
+const struct t6_model t6_model_jua254 = {
+	.name = "single HDMI (j5create JUA254)",
+	.status = T6_MODEL_UNTESTED,
+};
+
 const struct usb_device_id t6_ids[] = {
 	{ USB_DEVICE(T6_VID, T6_PID),
 	  .driver_info = (kernel_ulong_t)&t6_model_usb32hdes },
 	{ USB_DEVICE(T6_VID, T6_PID_DUAL),
 	  .driver_info = (kernel_ulong_t)&t6_model_jca365 },
+	{ USB_DEVICE(T6_VID, T6_PID_5600),
+	  .driver_info = (kernel_ulong_t)&t6_model_jua254 },
 	{ }
 };
 MODULE_DEVICE_TABLE(usb, t6_ids);

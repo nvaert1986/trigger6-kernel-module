@@ -611,12 +611,14 @@ The most requested adapters come first.
 The driver works from what the adapter's chip reports about itself: the number of outputs, each output's mode table,
 the HDMI audio format and the firmware's feature level. A small model table (`kernel/trigger6_model.c`) adds only what
 the chip cannot report: a name and test status, a lower size limit for an output, or a quirk. The code checks limits and
-quirk flags, never which model it is, so a new adapter usually needs nothing more than its USB ID in that table.
+quirk flags, never which model it is, so a new adapter usually needs nothing more than its USB ID in that table
+(as the JUA254 shows: an ID and an entry, no code).
 
 | USB ID | Model entry | Status |
 |---|---|---|
 | `0711:5601` | single HDMI (StarTech USB32HDES) | tested |
 | `0711:561a` | dual HDMI (j5create JCA365) | reported by a user |
+| `0711:5600` | single HDMI (j5create JUA254) | untested (same chip and firmware as the j5create A8640H, `0711:5601`) |
 | other (added with `new_id`) | generic: what the chip reports, within the driver's limits | untested |
 
 The kernel log names the entry at probe (`Adapter 0711:561a rev 10.10: dual HDMI (j5create JCA365) (reported by a
