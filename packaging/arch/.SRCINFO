@@ -10,7 +10,7 @@ pkgbase = trigger6
 	makedepends = libyuv
 	options = !debug
 	source = trigger6-1.3.0beta1.tar.gz::https://github.com/nvaert1986/trigger6-kernel-module/archive/refs/tags/v1.3.0-beta1.tar.gz
-	sha256sums = ef16836b7d06b8e909c3df3d563a7d3b0bff45d53e6edb8d4c1215bad620421b
+	sha256sums = eaa9df1ad6d69c648fd619bb8a2d7137b7ee5dd343dfc00d8ba993f5a53b0c7f
 
 pkgname = trigger6-dkms
 	pkgdesc = DRM/KMS driver for MCT Trigger 6 USB to HDMI adapters: display, cursor, gamma, HDMI audio (DKMS)
