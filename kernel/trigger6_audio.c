@@ -683,6 +683,10 @@ void t6_audio_init(struct t6_device *t6, struct usb_interface *intf)
 
 	if (!t6_audio_enable)
 		return;
+	if (t6->quirks & T6_QUIRK_NO_AUDIO) {
+		dev_info(&intf->dev, "Quirk: no HDMI audio\n");
+		return;
+	}
 	mutex_lock(&t6->io_lock);
 	if (t6_ctrl_in(t6, T6_REQ_AUD_FORMATS, 0, 0, b, 32) == 32) {
 		rate = get_unaligned_le32(b);

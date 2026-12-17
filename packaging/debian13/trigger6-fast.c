@@ -19,8 +19,8 @@
 /* No adapter, or it was unplugged: the service has SuccessExitStatus=3, so systemd does not restart. */
 #define EXIT_NO_DEVICE 3
 #define DEVICE_GONE(e) ((e)==ENODEV||(e)==ENXIO||(e)==ENOENT)
-#define MAX_W 1920u
-#define MAX_H 1200u
+#define MAX_W 4096u
+#define MAX_H 2160u
 #define SLOTS 3
 struct packet { uint32_t magic,width,height,stride,sequence,format,length,reserved; };
 _Static_assert(sizeof(struct packet)==32,"bridge header must be 32 bytes");

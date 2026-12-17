@@ -1,22 +1,37 @@
-# MCT Trigger 6 (T6) USB display driver for Linux, release `1.2.2-beta1`
+# MCT Trigger 6 (T6) USB display driver for Linux, release `1.3.0-beta1`
 
-An out-of-tree Linux DRM/KMS kernel driver and a small user-space helper for the
-MCT "T6 USB Station" chipset, as found in the **StarTech USB32HDES** USB 3.0 to HDMI adapter and, since
-1.2.2-beta1, the **j5create JCA365** dual HDMI adapter.
+An out-of-tree Linux DRM/KMS kernel driver and a small user-space helper for the MCT "T6 USB Station" (Trigger 6)
+chipset, as found in the Trigger 6 version of the **StarTech USB32HDES** USB 3.0 to HDMI adapter and, since
+1.2.2-beta1, the **j5create JCA365** dual HDMI adapter. Since 1.3.0-beta1 it also binds to the **j5create JUA254**
+(`0711:5600`), which has the same chip and firmware but is **untested** with this driver.
 This release reaches about **60 new frames per second at 1920x1080** on the tested
 setup, with a stable USB connection.
+
+> **Trigger 6 adapters only.** This driver works only with adapters built on the MCT **Trigger 6** chip (USB IDs
+> `0711:56xx`). Adapter makers do not always change the model name when they change the chip: some **StarTech
+> USB32HDES** units carry an older **Trigger 5** chip (T5-302, USB IDs `0711:58xx`), which speaks another protocol
+> and does **not** work with this driver. Check before installing: `lsusb | grep -i 0711` must show `0711:5601`
+> for the USB32HDES. See [Is my adapter a Trigger 6?](#is-my-adapter-a-trigger-6)
 
 [![Support new adapters on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/nvaert1986/goal?g=0)
 Donations buy other adapters with the MCT Trigger 6 chipset, so support for them can be added and tested on the real
 hardware. See
 [Supporting new adapters](#supporting-new-adapters).
 
-> **1.2.2-beta1 (pre-release): the j5create JCA365 dual HDMI adapter (`0711:561a`) and review fixes.** The driver
-> now binds to the JCA365 by itself, with both outputs; a user tested it on Fedora 45 with 1.2.1 and a manual binding
-> ([issue #1](https://github.com/nvaert1986/trigger6-kernel-module/issues/1)). Also: two kernel warnings on new
-> kernels fixed, a new `t6_modes` file that lists the modes an adapter reports, and the fixes from a second code
-> review. **1.2.1 remains the stable release;** if 1.2.2-beta1 causes problems, go back to 1.2.1 as described in the
-> [1.2.2-beta1 entry](#122-beta1-2026-12-12), and please report it.
+> **1.3.0-beta1 (pre-release, experimental): higher resolutions.** Each output now offers modes up to what its own
+> mode table lists: on the adapters seen so far up to **3840x2160 @ 30 Hz and 2560x1440 @ 60 Hz on output 0**, and up
+> to 2048x1152 @ 60 Hz on output 1 of the j5create JCA365, over USB 3 (over USB 2 still at most 2048 wide). It also
+> lays out the adapter's memory as the vendor's driver does, binds to the j5create JUA254 (`0711:5600`, untested) and
+> adds an adapter model table with a `quirks=` parameter. **This version is experimental: it is built and
+> unit-tested, but not yet run on an adapter.** It moves where frames sit in the adapter's memory on every adapter,
+> so it can show a broken picture even at 1920x1080. **1.2.1 remains the latest stable release;** to go back, see the
+> [1.3.0-beta1 entry](#130-beta1-2026-12-17). Reports, good or bad, are welcome in an
+> [issue](https://github.com/nvaert1986/trigger6-kernel-module/issues).
+
+> **New in 1.2.2-beta1 (pre-release, also in 1.3.0-beta1): the j5create JCA365 dual HDMI adapter (`0711:561a`) and
+> review fixes.** The driver binds to the JCA365 by itself, with both outputs, tested by a user on Fedora 45
+> ([issue #1](https://github.com/nvaert1986/trigger6-kernel-module/issues/1)). Also: two kernel warnings on new kernels fixed, a new `t6_modes` file that lists the
+> modes an adapter reports, and the fixes from a second code review.
 
 > **New in 1.2.1: fixes and a safer helper.** The fixes for issues
 > [#2](https://github.com/nvaert1986/trigger6-kernel-module/issues/2) (no read past the framebuffer after a monitor
@@ -72,7 +87,7 @@ hardware. See
 
 | Item | Value |
 |---|---|
-| Adapter | StarTech **USB32HDES**, reported as `MCT Corp. T6 USB Station` |
+| Adapter | StarTech **USB32HDES**, Trigger 6 version, reported as `MCT Corp. T6 USB Station` (units with a Trigger 5 chip do not work, see [Is my adapter a Trigger 6?](#is-my-adapter-a-trigger-6)) |
 | **USB ID** | **`0711:5601`** (`idVendor=0711`, `idProduct=5601`) |
 | Second adapter (tested by a user) | j5create **JCA365** dual HDMI, `0711:561a`, two outputs, 58 MB: see the row "JCA365 user test" below |
 | On-board memory reported by the device | 58 MB |
@@ -86,6 +101,7 @@ hardware. See
 | 1.0.3 monitor test | Gentoo, Linux 6.18.59, KDE Plasma (Wayland), seven monitors from three brands: each detected on plug-in, set to its native mode, clean picture, no errors |
 | 1.1.0-beta1 audio test | Gentoo, Linux 6.18.59, KDE Plasma (Wayland), PipeWire: sound card registered, playback through `aplay` and PipeWire, USB transfers checked with usbmon. **Not heard**: no monitor with speakers or audio output available |
 | 1.1.0-beta3 audio test (by ear) | Gentoo, Linux 6.18.59, KDE Plasma (Wayland), PipeWire, iiyama PL2595W (2 x 2 W speakers, OSD Audio Source = HDMI): audio heard, 4532 packets with 0 underruns (`audio_fills=0`), no USB errors; ELD "PL2595W" with LPCM 2 ch 32/44.1/48 kHz 16/20/24 bit, jack plugged; after an HDMI replug during playback the audio came back by itself (engine restarted, still 0 underruns) |
+| 1.3.0-beta1 builds | Linux 6.18.67 (`W=1`, sparse, no warnings), KUnit 23 of 23 with KASAN (Linux 6.12); not yet run on the adapter |
 | 1.2.2-beta1 builds | Linux 6.18.67 (`W=1`, no warnings); not yet run on the adapter |
 | JCA365 user test | By the reporter of [issue #1](https://github.com/nvaert1986/trigger6-kernel-module/issues/1), with 1.2.1 and a manual binding (`new_id`): Fedora 45, kernel 7.3.8, GNOME and COSMIC on Wayland, Dell laptop with its own screen and HDMI output: both adapter outputs at 1920x1080 or 1920x1200 at 60 Hz at the same time (four screens), HDMI replug on each output, USB replug, suspend and resume (s2idle, one cycle), mode changes on both outputs, no errors in `t6_metrics`; HDMI audio: sound card works, not heard (monitors without speakers likely) |
 | 1.2.1 adapter test | Gentoo, Linux 6.18.64, KDE Plasma (Wayland), Secure Boot, Dell P2422H: helper started by udev as a system service, bridge node refused to the desktop user, picture, mode changes, video, HDMI and USB replug (new service instance), screen off and on, no errors; suspend not tested, audio not tested |
@@ -126,8 +142,26 @@ lsusb | grep -iE '0711:(5601|561a)'   # or: cat /sys/bus/usb/devices/*/idVendor
 Other T6-based adapters may work but are **not** validated. The code binds to `0711:5601` and, since 1.2.2-beta1,
 `0711:561a`.
 
-**Not every USB32HDES is a Trigger 6.** Some shops list the USB32HDES with a Trigger 5 chip (T5-302). That version
-uses another protocol and does not work with this driver. Check that `lsusb` shows `0711:5601` before installing.
+### Is my adapter a Trigger 6?
+
+MCT has made several generations of USB display chips, and the same adapter model can be sold with different ones.
+**Only the Trigger 6 is supported.** The USB ID tells them apart. The vendor's own Windows driver package assigns
+the IDs per chip like this:
+
+| Chip | USB IDs (`lsusb`) | Works with this driver |
+|---|---|---|
+| Trigger 6 | `0711:56xx` (the vendor's drivers list `0711:5600` to `0711:569F`), Insignia `19FF:5600` to `19FF:560F` | **Yes.** Tested: `0711:5601` (StarTech USB32HDES), `0711:561a` (j5create JCA365). Bound but untested: `0711:5600` (j5create JUA254). Other IDs: untested, see below |
+| Trigger 5 | `0711:58xx` | **No**, another protocol |
+| Trigger 1 and Trigger 2 | `0711:50xx` to `0711:55xx` | **No**, another protocol |
+
+**How to check.** Plug the adapter in and run `lsusb | grep -i 0711`. A Trigger 6 adapter shows `ID 0711:56xx`; the
+supported USB32HDES shows `ID 0711:5601 MCT Corp. T6 USB Station`. An ID starting with `0711:58` is a Trigger 5.
+With the driver installed, `lsusb -t` shows `Driver=trigger6` next to a supported adapter.
+
+**Buying a StarTech USB32HDES for Linux.** Some shops list the USB32HDES with a Trigger 5 chip (T5-302), and the box
+does not always say which chip is inside. Ask the seller for the chip or the USB ID, or buy where you can return it.
+A Trigger 5 unit is simply not bound (no `trigger6` lines in `dmesg`); adding its ID with `new_id` (below) does not
+make it work, because the chip speaks another protocol.
 
 **Trying another Trigger 6 adapter (untested, at your own risk).** The vendor's Windows driver lists the Trigger 6
 chip under `0711:5600` to `0711:561F`, `0711:5650` to `0711:565F` and, for Insignia, `19FF:5600` to `19FF:560F`.
@@ -482,9 +516,14 @@ cat /sys/bus/usb/devices/*:1.0/t6_metrics        # frames, bytes, bulk errors, t
 cat /sys/bus/usb/devices/*:1.0/t6_modes          # what the adapter reports (since 1.2.2-beta1)
 ```
 
-`t6_modes` shows the adapter's device information block as hex (`device_info`), the number of outputs and the
-driver's size limit, then each output's mode table, one mode per line: output, `WIDTHxHEIGHT@REFRESH` and the pixel
-clock in kHz. Modes above the limit are listed as well, but not offered.
+`t6_modes` shows the adapter's USB ID and revision (`adapter`), the model entry the driver uses with its test status
+and quirks (`model`, see [Adapter models and quirks](#adapter-models-and-quirks)), the device information block as hex
+(`device_info`), the number of outputs and the driver's size limit, then per output the number of modes, the largest
+mode the output reports and the largest one the driver offers on it, followed by its mode table, one mode per line:
+output, `WIDTHxHEIGHT@REFRESH` and the pixel clock in kHz. Modes above an output's limit are listed as well, but not
+offered, nor are modes whose frame would not fit the output's frame slot in the adapter's memory (`slot`, after
+`memory`, the adapter's memory size and layout). (The `adapter`, `model`, `memory`, `largest`, `offered` and `slot`
+fields are new in 1.3.0.)
 
 ## Module parameters
 
@@ -503,11 +542,16 @@ clock in kHz. Modes above the limit are listed as well, but not offered.
 | `audio` | `1` | Offer HDMI audio as an ALSA sound card when the adapter supports it; `0` leaves it out (load time only) |
 | `audio_lead_ms` | `90` | How far ahead of playback HDMI audio is sent (20-500 ms); also the latency the sound card reports |
 | `keepalive_ms` | `0` | Resend the last frame after this many idle ms (100-10000); `0` (default since 1.0.4) sends nothing while the picture is static. Set `2000` (the old default) if a monitor blanks a static picture |
+| `quirks` | empty | Quirks per adapter, `VID:PID:FLAGS[,...]` (load time only); see [Adapter models and quirks](#adapter-models-and-quirks) |
 
 Set one at load time with `modprobe trigger6 name=value`.
 
 ## Troubleshooting
 
+* **Nothing happens on plug-in (no `trigger6` lines in `dmesg`):** run `lsusb | grep -i 0711`. An ID starting with
+  `0711:58` is a Trigger 5 adapter, which this driver does not support (some StarTech USB32HDES units have one); see
+  [Is my adapter a Trigger 6?](#is-my-adapter-a-trigger-6). Another `0711:56xx` ID is a Trigger 6 that the driver
+  does not bind to by itself: try it with `new_id` as described in that section.
 * **No output / black screen after plug-in:** re-activate the output with `xrandr` (Xorg) or the display settings (Wayland). After a re-enumeration the device number changes, so the helper must pick up the new node (it does when restarted).
 * **Stutter when moving the mouse:** make sure `trigger6-fast` is actually running (`pgrep -a trigger6`). Without it you only get the in-kernel fallback.
 * **`insmod: File exists` / `rmmod: in use`:** unbind the interface first (see section A).
@@ -548,12 +592,13 @@ Set one at load time with `modprobe trigger6 name=value`.
 * Validated: 1920x1080 @ 60 Hz on six monitors and 1920x1200 @ 60 Hz (the adapter's maximum) on one, plus the mode
   switches listed in the checklist. Other modes are offered but were not all tried.
 * Offered modes: the built-in ones (1920x1080 @ 60/30, 1600x900, 1280x1024, 1280x800, 1280x720, 1024x768, 800x600,
-  640x480) plus every other mode in the adapter's own mode table up to 1920x1200 and 60 Hz (on the captured adapter:
+  640x480) plus every other mode in the adapter's own mode table up to 60 Hz and, since 1.3.0 (item 81), up to the
+  widest and tallest entry of that output's table (before: 1920x1200) (on the captured adapter:
   1920x1080@50, 1360x768, 1366x768, 1440x900, 1680x1050, 1600x1200, 1920x1200 and more). The adapter is specified for
   at most 60 Hz, so the 75 Hz entries in its table are not offered. With a readable EDID, modes larger than any mode
   the monitor lists, or outside its refresh and pixel clock limits, are left out (item 28): on a 1080p monitor with a
   48-100 Hz range that removes 1920x1200, 1600x1200 and 1920x1080@30. The monitor's own detailed timings are offered
-  as well, up to 1920x1200, 60 Hz and the fastest clock in the adapter's table (item 31).
+  as well, up to the same size limit, 60 Hz and the fastest clock in the adapter's table (item 31).
 * HDMI audio (1.1.0 beta): playback only (48 kHz, 16-bit, stereo), as the adapter reports. Heard on one monitor
   with built-in speakers (iiyama PL2595W, see [Tested configuration](#tested-configuration)); not tried on a TV or
   an AV receiver, or with other sample rates (the adapter offers only 48 kHz; PipeWire resamples). The monitor's
@@ -564,9 +609,12 @@ Set one at load time with `modprobe trigger6 name=value`.
   legacy gamma ioctl.
 * NV12 uses 4:2:0 colour, so tiny coloured text is slightly less sharp than RGB.
 * The reported FPS is the number of frames sent. It is not a camera or analyser measurement of visible frames.
-* Only the StarTech USB32HDES / `0711:5601` was tested here. The j5create JCA365 / `0711:561a` was tested by a user
-  ([issue #1](https://github.com/nvaert1986/trigger6-kernel-module/issues/1)). Other MCT T6 products (including the
-  4-output USB-C models in the upstream project) are not covered by these measurements.
+* Only Trigger 6 adapters are supported; Trigger 5 units (`0711:58xx`, including some StarTech USB32HDES) do not work.
+  Only the StarTech USB32HDES / `0711:5601` (Trigger 6 version) was tested here. The j5create JCA365 / `0711:561a` was
+  tested by a user ([issue #1](https://github.com/nvaert1986/trigger6-kernel-module/issues/1)). The j5create JUA254 /
+  `0711:5600` is bound since 1.3.0-beta1 but untested: it has the same chip, firmware revision (10.10), 58 MB of
+  memory and mode table as the j5create A8640H (`0711:5601`), according to other projects that support it. Other MCT
+  T6 products (including the 4-output USB-C models in the upstream project) are not covered by these measurements.
 * Two-output adapters (JCA365): output 1 always uses the driver's own NV12 conversion (`trigger6-fast` serves
   output 0 only), so it is slower; HDMI audio goes to output 0 only; both outputs are limited to 1920x1200, although
   j5create rates the JCA365 for 3840x2160 at 30 Hz on one port. Larger modes need larger buffers and another layout of
@@ -587,7 +635,9 @@ This driver supports the adapter it was written and tested on, the maintainer's 
 in detail (the j5create JCA365): a driver for a USB display adapter can only be made to work reliably with the device
 on the desk, or with someone who has it and tests carefully. Other adapters with the MCT Trigger 6 chipset,
 sold under other brands and models, can differ in USB ID, firmware and outputs, so each one needs its own testing.
-Only Trigger 6 based adapters are in scope.
+Only Trigger 6 based adapters are in scope: Trigger 5 and older chips (USB IDs `0711:50xx` to `0711:55xx` and
+`0711:58xx`, see [Is my adapter a Trigger 6?](#is-my-adapter-a-trigger-6)) use another protocol and would need a
+separate driver.
 
 [![Support new adapters on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/nvaert1986/goal?g=0)
 
@@ -600,6 +650,36 @@ prints for it (MCT adapters show `ID 0711:xxxx`), and, after trying it as descri
 [Tested configuration](#tested-configuration), the output of `cat /sys/bus/usb/drivers/trigger6/*/t6_modes`.
 The most requested adapters come first.
 
+### Adapter models and quirks
+
+The driver works from what the adapter's chip reports about itself: the number of outputs, each output's mode table,
+the HDMI audio format and the firmware's feature level. A small model table (`kernel/trigger6_model.c`) adds only what
+the chip cannot report: a name and test status, a lower size limit for an output, or a quirk. The code checks limits and
+quirk flags, never which model it is, so a new adapter usually needs nothing more than its USB ID in that table
+(as the JUA254 shows: an ID and an entry, no code).
+
+| USB ID | Model entry | Status |
+|---|---|---|
+| `0711:5601` | single HDMI (StarTech USB32HDES) | tested |
+| `0711:561a` | dual HDMI (j5create JCA365) | reported by a user |
+| `0711:5600` | single HDMI (j5create JUA254) | untested (same chip and firmware as the j5create A8640H, `0711:5601`) |
+| other (added with `new_id`) | generic: what the chip reports, within the driver's limits | untested |
+
+The kernel log names the entry at probe (`Adapter 0711:561a rev 10.10: dual HDMI (j5create JCA365) (reported by a
+user); quirks -`), and `t6_modes` shows it too.
+
+To try a quirk without a rebuild, load the module with `quirks=VID:PID:FLAGS`, several adapters separated by commas.
+The flags replace the model entry's quirks for that adapter; empty flags mean none:
+
+| Flag | Effect |
+|---|---|
+| `a` | No HDMI audio sound card |
+| `g` | No gamma tables, even if the firmware's feature level offers them |
+| `f` | Drive output 0 only on a two-output adapter |
+
+For example `modprobe trigger6 quirks=0711:561a:f`, or permanently in `/etc/modprobe.d/trigger6.conf` as
+`options trigger6 quirks=0711:561a:f`. Please report it in an issue when a quirk helps, so it can go into the table.
+
 ## Reporting problems and contributing
 
 * **Bugs and feature requests:** [GitHub issues](https://github.com/nvaert1986/trigger6-kernel-module/issues). What to
@@ -610,6 +690,79 @@ The most requested adapters come first.
   and how to run the tests (`make check`).
 
 ## Changelog
+
+### 1.3.0-beta1 (2026-12-17)
+
+**Pre-release, experimental: higher resolutions, the vendor's memory layout and adapter models. Built and
+unit-tested, not yet run on an adapter.** 1.2.1 remains the latest stable release. 1.3.0-beta1 contains everything
+of 1.2.2-beta1; there is no 1.2.2-beta2 (its JUA254 entry and documentation went into this beta). The limits come
+from the mode tables of a JCA365 and a `0711:5601` adapter that a user sent in
+[issue #1](https://github.com/nvaert1986/trigger6-kernel-module/issues/1); they match the vendor's own limits.
+
+Install it from the packages on the
+[1.3.0-beta1 release page](https://github.com/nvaert1986/trigger6-kernel-module/releases/tag/v1.3.0-beta1), or for a manual DKMS install run
+`sudo dkms remove trigger6/<installed version> --all` and install `1.3.0-beta1` as in
+[section B](#b-permanent-install-with-dkms-debian-13--ubuntu--arch). Install the new `trigger6-fast` as well: an
+older helper refuses frames above 1920x1200, and the driver then converts them itself, which is slower.
+
+**What to test:** first the picture at 1920x1080 (item 80 moves output 0's frames on every adapter), then, with the
+adapter directly on a USB 3 port, a monitor above 1920x1200 on output 0. Please include the output of
+`cat /sys/bus/usb/drivers/trigger6/*/t6_modes` and `journalctl -k -b | grep -i trigger6` in reports.
+
+**Going back to 1.2.1** works as described for 1.2.2-beta1 below; for a manual DKMS install remove
+`trigger6/1.3.0-beta1` instead.
+
+76. **Adapter models.** A model table with a name, test status, per-output size limits and quirks per USB ID
+    (`kernel/trigger6_model.c`); an adapter without an entry gets a generic one. The kernel log and `t6_modes` name the
+    entry. Each output now has its own size limit (still 1920x1200 at most), and `t6_modes` shows per output the
+    largest mode it reports and the largest the driver offers.
+77. **`quirks=` module parameter**, in the style of `usb-storage`: no audio (`a`), no gamma tables (`g`) or output 0
+    only (`f`) per adapter, without a rebuild.
+78. **User memory can no longer stall the driver** (finding 10 of the first code review). Before, a helper whose
+    buffer faulted slowly could hold up commits, audio, mode sets and unplug while the bridge copied a frame under the
+    driver's locks (only root can open the bridge since 1.2.1). Now the frames of the helper and of the experimental
+    JPEG device are copied with page faults switched off; a missing page ends the copy at once, is brought in with no
+    lock held, and the copy is retried. Only if that keeps failing does a frame go through a buffer of the open file.
+    Normally the first try works, so it costs nothing extra; `t6_metrics` counts the retries as `bridge_faults`.
+79. **Late helper frames are dropped** (finding 14). When the helper is too slow (more than 200 ms), the kernel converts
+    the frame itself; a frame the helper writes after that is older and is now dropped instead of replacing the
+    newer picture. `t6_metrics` counts these as `bridge_overtaken`. No helper change: it already sends the frame's
+    sequence number back.
+80. **Device memory laid out as the vendor's driver does it.** Each output gets three frame slots in a region of the
+    adapter's memory: one output uses all of it below the vendor's JPEG area (16 MiB slots on 58 MiB, the same
+    addresses mct-linux uses), two outputs share it in halves, or, when either output reports a mode 2560 or more
+    wide, in a fixed split that gives output 0 slots for 3840x2160 and output 1 slots for 2048x1152. Before, the
+    driver used fixed 4 MiB slots that only held 1920x1200. A mode is only offered when its frame fits the output's
+    slot. The kernel log and `t6_modes` show the layout (`memory`, `slot`). The experimental output 1 transports
+    (`experimental_secondary_raw`, `secondary_userspace_jpeg`) keep their old addresses. The limit stays at
+    1920x1200 until larger modes are tested on a JCA365. **This moves output 0's frames on every adapter and is not
+    yet tested on hardware.**
+81. **Larger modes, up to what each output's own mode table lists.** The limit per output is now the widest and the
+    tallest entry of its mode table, taken independently as the vendor's driver does, at least 1920x1200 and at most
+    4096x2160 (before: 1920x1200 for every output). On a USB 2 link nothing wider than 2048 is offered, as before. The
+    JCA365 and a `0711:5601` adapter in issue #1 report up to 3840x2160 @ 30 Hz (and 2560x1440 @ 60 Hz) on output 0;
+    output 1 of the JCA365 reports up to 2048x1152 @ 60 Hz. Modes above 60 Hz are still not offered, and a mode is
+    only offered when its frame fits the output's memory slot (item 80) and its pixel clock is at most the fastest in
+    the output's table (297 MHz and 197 MHz on these adapters, under the vendor's own limits of 300 and 210 MHz for
+    monitor timings). Each output's frame buffers are now sized for its own limit after the mode table is read,
+    instead of for the driver's cap: an output that goes up to 3840x2160 takes about 3.6 times the host memory of a
+    1920x1200 one (about 180 MB instead of about 50 MB), an output up to 2048x1152 about as much as before.
+    `trigger6-fast` accepts frames up to 4096x2160 (before: 1920x1200); an older helper refuses frames above
+    1920x1200, and the driver then converts them itself. The monitor's own timings are checked against the output's
+    new limit as well, also at the first plug-in (the EDID is read before the mode table, so they are built again once
+    the table is in). **Not yet tested on an adapter.**
+82. **j5create JUA254 (`0711:5600`) bound, untested.** A single-output adapter with the same chip, firmware revision
+    (10.10), 58 MB of memory and mode table as the j5create A8640H (`0711:5601`), according to two other projects that
+    support it (mct-linux and jua254-linux-driver). It has its own entry in the model table. If you have one, please
+    report how it goes in an [issue](https://github.com/nvaert1986/trigger6-kernel-module/issues), with `t6_modes` and the kernel log.
+83. **Docs: Trigger 6 only, stated more clearly.** The README says at the top that only adapters with the MCT Trigger 6
+    chip work, and that some StarTech USB32HDES units carry a Trigger 5 chip (`0711:58xx`) that does not. A new
+    section, [Is my adapter a Trigger 6?](#is-my-adapter-a-trigger-6), lists the USB ID ranges per chip generation
+    from the vendor's driver package and how to check an adapter before installing or buying one.
+
+**Testing status, stated plainly:** builds without warnings (`W=1`, sparse) against Linux 6.18.67, and in CI against
+Ubuntu 24.04 (6.8), Debian 13 (6.12) and the newest Arch Linux kernel; KUnit 23 of 23 with KASAN; packages
+install-tested in containers. **Not yet run on an adapter.**
 
 ### 1.2.2-beta1 (2026-12-12)
 
@@ -1524,6 +1677,8 @@ original companion tools goes to the original author. The copyright notice
 * The user-space SIMD bridge (`trigger6_bridge.h`, `trigger6-fast`), the asynchronous two-URB USB path and the removal of per-frame copies.
 * `0.9.0-r9`: review fixes for fault recovery, probe error handling, output switch-off, suspend/resume, mode handling and the helper, plus corrected 1080p timing and volume request data.
 * `1.0.0`: init and mode-set sequence, interrupt endpoint, the adapter's own mode table and sync encoding (see [Changelog](#changelog)).
+* `1.3.0-beta1` (experimental): larger modes up to each output's own mode table (3840x2160 @ 30 Hz on output 0), the
+  vendor's memory layout, adapter model table and `quirks=`, j5create JUA254, helper copies without page faults.
 * `1.2.2-beta1`: j5create JCA365 (`0711:561a`), `t6_modes`, workqueue and cursor warnings fixed, review fixes.
 * `1.2.1`: review fixes: helper as a sandboxed system service, atomic mode sets checked, two unplug races closed, kernel 6.8 supported.
 * `1.2.1-beta1`: no read past the framebuffer after a monitor swap on Xorg, helper also started at login, builds on 6.8.

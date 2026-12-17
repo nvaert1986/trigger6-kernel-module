@@ -8,8 +8,8 @@
 Name:           trigger6
 # Upstream's version string: tag, tarball directory and DKMS. A pre-release
 # like 1.2.1-beta1 becomes Version 1.2.1~beta1, which sorts below 1.2.1.
-%global upver 1.2.2-beta1
-Version:        1.2.2~beta1
+%global upver 1.3.0-beta1
+Version:        1.3.0~beta1
 Release:        1%{?dist}
 Summary:        Linux DRM driver for MCT Trigger 6 USB to HDMI adapters
 License:        GPL-2.0-only
@@ -23,7 +23,9 @@ BuildRequires:  systemd-rpm-macros
 Out-of-tree DRM/KMS kernel module and a user-space helper for the MCT
 "T6 USB Station" chipset, as in the StarTech USB32HDES USB 3.0 to HDMI
 adapter (USB ID 0711:5601) and the j5create JCA365 dual HDMI adapter
-(USB ID 0711:561a).
+(USB ID 0711:561a); the j5create JUA254 (USB ID 0711:5600) is untested.
+Only Trigger 6 based adapters work: units with a Trigger 5 chip (USB IDs
+0711:58xx), as some USB32HDES units have, are not supported.
 
 %package -n trigger6-dkms
 Summary:        DRM/KMS driver for MCT Trigger 6 USB to HDMI adapters (DKMS)
@@ -40,8 +42,10 @@ Recommends:     trigger6-fast
 Out-of-tree kernel module for the MCT "T6 USB Station" chipset, as in the
 StarTech USB32HDES USB 3.0 to HDMI adapter (USB ID 0711:5601) and the
 j5create JCA365 dual HDMI adapter (USB ID 0711:561a): display, hardware
-cursor, gamma table and HDMI audio. DKMS builds it for every installed
-kernel that has kernel-devel installed.
+cursor, gamma table and HDMI audio. The j5create JUA254 (USB ID 0711:5600)
+is untested. Only Trigger 6 based adapters work: units with a Trigger 5
+chip (USB IDs 0711:58xx), as some USB32HDES units have, are not supported.
+DKMS builds it for every installed kernel that has kernel-devel installed.
 
 %package -n trigger6-fast
 Summary:        SIMD NV12 helper for the trigger6 USB display driver
@@ -126,6 +130,9 @@ fi
 %{_unitdir}/trigger6-fast@.service
 
 %changelog
+* Thu Dec 17 2026 nvaert1986 <25772781+nvaert1986@users.noreply.github.com> - 1.3.0~beta1-1
+- Pre-release 1.3.0-beta1 (untested on the adapter): larger modes up to each output's own mode table (up to 3840x2160 at 30 Hz on output 0 of the tested adapters), frame buffers sized per output, the vendor's device memory layout, adapter model table and quirks= parameter, helper frames copied without page faults under the driver's locks, late helper frames dropped.
+
 * Sat Dec 12 2026 nvaert1986 <25772781+nvaert1986@users.noreply.github.com> - 1.2.2~beta1-1
 - Pre-release 1.2.2-beta1: j5create JCA365 dual HDMI adapter (0711:561a) supported, workqueue and cursor blend-mode warnings fixed, t6_modes lists the adapter's modes, review fixes; the package stops the helpers on removal and restarts them on upgrade.
 

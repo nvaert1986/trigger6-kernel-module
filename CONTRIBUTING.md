@@ -9,7 +9,7 @@ Open an issue: <https://github.com/nvaert1986/trigger6-kernel-module/issues>. Th
 searchable record of reports and answers. For a bug, please include:
 
 * the driver version (`modinfo -F version trigger6`), kernel (`uname -r`) and distribution;
-* the adapter (`lsusb | grep 0711`), the monitor, and the USB port (USB 3 or USB 2); for an adapter other than the
+* the adapter (`lsusb | grep 0711`; only Trigger 6 adapters, `0711:56xx`, are supported), the monitor, and the USB port (USB 3 or USB 2); for an adapter other than the
   StarTech USB32HDES also `cat /sys/bus/usb/drivers/trigger6/*/t6_modes` (1.2.2-beta1 and newer);
 * the desktop session (Wayland or Xorg, which desktop) and whether `trigger6-fast` runs
   (`systemctl status 'trigger6-fast@*'`; 1.2.1-beta1 and older: `systemctl --user status trigger6-fast`);
@@ -32,6 +32,8 @@ Send a pull request against `main`. Requirements for a change to be accepted:
 * **Supported kernels:** 6.8 and newer (CI builds against 6.8, 6.12 and the newest kernel). Kernel API differences
   are detected in `kernel/Kbuild` from the target headers, in the style of the existing checks (no version number
   comparisons).
+* **New adapters and adapter differences:** add the USB ID with a model entry in `kernel/trigger6_model.c`. Code
+  checks the per-output limits and quirk flags, never the model (see "Adapter models and quirks" in the README).
 * **One logical change per commit**, with a message that says why the change is made. Mention which hardware you
   tested on (adapter, monitor, distribution, desktop session), or that you could not test on hardware.
 * **No personal data** in code, tests or commit messages: use invented example data.

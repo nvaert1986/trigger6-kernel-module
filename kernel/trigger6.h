@@ -18,6 +18,7 @@
 #ifndef _TRIGGER6_H_
 #define _TRIGGER6_H_
 
+#include <linux/bits.h>
 #include <linux/usb.h>
 #include <linux/mutex.h>
 #include <linux/miscdevice.h>
@@ -34,8 +35,16 @@
 #include <linux/hrtimer.h>
 
 #define T6_JPEG_QUALITY_DEFAULT	40
-#define T6_MAX_WIDTH		1920
-#define T6_MAX_HEIGHT		1200
+/*
+ * The driver's cap. Each output is limited further to the largest width and
+ * height in its own mode table (spec 1.3.0-large-modes F2.3), but never
+ * below T6_BASE_MAX_* (built-in modes, monitor timings, adapters without a
+ * table).
+ */
+#define T6_MAX_WIDTH		4096
+#define T6_MAX_HEIGHT		2160
+#define T6_BASE_MAX_WIDTH	1920
+#define T6_BASE_MAX_HEIGHT	1200
 #define T6_SCANOUT_WIDTH	1920
 #define T6_SCANOUT_HEIGHT	1080
 #define T6_SCANOUT_REFRESH_HZ	60
@@ -47,6 +56,8 @@
 #define T6_VID			0x0711
 #define T6_PID			0x5601	/* single HDMI, e.g. StarTech USB32HDES */
 #define T6_PID_DUAL		0x561a	/* dual HDMI, e.g. j5create JCA365 */
+/* single HDMI, e.g. j5create JUA254: same chip and firmware as 0x5601, untested */
+#define T6_PID_5600		0x5600
 
 /* USB endpoints */
 #define T6_EP_BULK_OUT		0x02
@@ -298,6 +309,8 @@ struct t6_head_metrics {
 	atomic64_t rect_bytes;
 	atomic64_t export_partial;	/* commits that copied only the damage */
 	atomic64_t export_pixels;	/* pixels those commits copied */
+	atomic64_t bridge_overtaken;	/* helper frames older than the kernel's own */
+	atomic64_t bridge_faults;	/* bridge copies retried after a missing page */
 	atomic64_t commit_samples;	/* primary plane update in the commit */
 	atomic64_t commit_ns_total;
 	u64 last_commit_ns;
@@ -378,6 +391,22 @@ struct t6_head {
 	/* This output's own mode table (request 0x89), entries as read */
 	u8 *mode_table;
 	unsigned int mode_count;
+	/* Largest mode in that table (by area), for t6_modes; 0 = no table */
+	u16 table_max_width, table_max_height;
+	/* Largest mode offered on this output (t6_head_set_limits) */
+	u16 max_width, max_height;
+	/*
+	 * Widest and tallest mode in the table that the link allows (USB 2:
+	 * nothing wider than 2048, F2.4); taken independently (F2.3). The
+	 * widest picks the layout, both set this output's limit.
+	 */
+	u16 table_widest, table_tallest;
+	/*
+	 * This output's share of device memory (t6_vram_layout): the bytes
+	 * one frame slot and the whole region hold; 0 = not from the layout
+	 * (experimental output 1 transports keep their own addresses).
+	 */
+	u32 slot_size, region_size;
 	u32 last_done_fence;	/* from flip-done events */
 	u32 frame_seq;
 	u8 edid_data[T6_EDID_MAX_BLOCKS * 128];
@@ -480,6 +509,11 @@ struct t6_head {
 	atomic_t bridge_open;
 	unsigned long bridge_heartbeat;
 	bool bridge_waiting;	/* helper is blocked in read(), waiting for a frame */
+	/*
+	 * Frames older than this sequence were overtaken by a picture the
+	 * kernel converted itself (helper too slow): a late write is dropped.
+	 */
+	atomic_t bridge_min_seq;
 
 	/* Keepalive for monitor stability */
 	struct timer_list keepalive_timer;
@@ -489,6 +523,31 @@ struct t6_head {
 	size_t last_jpeg_len;
 	size_t last_jpeg_cap;
 	int io_last_error;
+};
+
+struct t6_model;
+
+/*
+ * Device memory layout as the vendor's Windows driver chooses it (spec
+ * 1.3.0-large-modes, section 1): below a JPEG ring at the top of memory,
+ * each output gets a region cut into three frame slots. One output: the
+ * whole area; two outputs with modes under 2560 wide: halves; otherwise a
+ * fixed split that gives output 0 slots for 3840x2160.
+ */
+#define T6_VRAM_SLOTS		3
+#define T6_VRAM_WIDE		2560	/* a table this wide: fixed split */
+
+enum t6_vram_kind {
+	T6_VRAM_ONE,
+	T6_VRAM_HALF,
+	T6_VRAM_SPLIT,
+};
+
+struct t6_vram_layout {
+	enum t6_vram_kind kind;
+	u32 slot[T6_OUTPUT_COUNT][T6_VRAM_SLOTS];
+	u32 slot_size[T6_OUTPUT_COUNT];		/* smallest slot of the output */
+	u32 region_size[T6_OUTPUT_COUNT];
 };
 
 /*
@@ -514,6 +573,11 @@ struct t6_device {
 	/* The raw device information block (0xB3), for t6_modes */
 	u8 device_info[T6_DEVICE_INFO_SIZE];
 	bool device_info_valid;
+	/* Model table entry (generic for an ID added with new_id) and quirks */
+	const struct t6_model *model;
+	u32 quirks;
+	/* Frame slots in device memory per output, chosen once at probe */
+	struct t6_vram_layout vram;
 
 	/* Interrupt IN endpoint (0x83): flip-done and other device events */
 	struct urb *int_urb;
@@ -647,6 +711,50 @@ bool t6_timing_matches_mode(const u8 *blob, const struct drm_display_mode *mode)
 u32 t6_head_max_clock(const struct t6_head *head);
 bool t6_head_find_timing(struct t6_head *head,
 			 const struct drm_display_mode *mode, u8 *out);
+
+/*
+ * Adapter models (trigger6_model.c). The driver takes what the chip reports
+ * (outputs, mode tables, audio, feature level); an entry only adds what the
+ * chip cannot say: a lower limit per output or a quirk. Code checks limits
+ * and quirk flags, never the model.
+ */
+enum t6_model_status {
+	T6_MODEL_UNTESTED,	/* recognised, never confirmed */
+	T6_MODEL_REPORTED,	/* confirmed by a user */
+	T6_MODEL_TESTED,	/* run on the adapter by the maintainer */
+};
+
+#define T6_QUIRK_NO_AUDIO	BIT(0)	/* 'a': no sound card */
+#define T6_QUIRK_NO_GAMMA	BIT(1)	/* 'g': no gamma tables */
+#define T6_QUIRK_FIRST_OUTPUT	BIT(2)	/* 'f': drive output 0 only */
+#define T6_QUIRK_ALL		(T6_QUIRK_NO_AUDIO | T6_QUIRK_NO_GAMMA | \
+				 T6_QUIRK_FIRST_OUTPUT)
+
+struct t6_model {
+	const char *name;
+	enum t6_model_status status;
+	/* Largest mode per output; 0 = the driver's cap */
+	u16 max_width[T6_OUTPUT_COUNT];
+	u16 max_height[T6_OUTPUT_COUNT];
+	u32 quirks;
+};
+
+extern const struct t6_model t6_model_generic;
+extern const struct t6_model t6_model_usb32hdes;
+extern const struct t6_model t6_model_jca365;
+extern const struct t6_model t6_model_jua254;
+extern const struct usb_device_id t6_ids[];
+const char *t6_model_status_name(enum t6_model_status status);
+bool t6_quirks_lookup(const char *list, u16 vid, u16 pid, u32 *quirks);
+int t6_quirks_print(u32 quirks, char *buf, size_t size);
+void t6_model_init(struct t6_device *t6, const struct usb_device_id *id);
+void t6_head_set_limits(struct t6_head *head);
+u16 t6_head_max_width(const struct t6_head *head);
+u16 t6_head_max_height(const struct t6_head *head);
+void t6_vram_layout(u32 ram_mb, unsigned int outputs, bool wide,
+		    struct t6_vram_layout *l);
+const char *t6_vram_kind_name(enum t6_vram_kind kind);
+bool t6_head_frame_fits(const struct t6_head *head, int width, int height);
 
 /* connector */
 int t6_connector_init(struct t6_device *t6, struct t6_head *head);

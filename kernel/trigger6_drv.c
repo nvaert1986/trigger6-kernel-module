@@ -25,6 +25,7 @@
  * Copyright (C) 2026 Authentra / Ralph Friedman
  */
 
+#include <linux/pagemap.h>	/* fault_in_readable/writeable (bridge) */
 #include <linux/module.h>
 #include <linux/math64.h>
 #include <linux/fs.h>
@@ -606,9 +607,9 @@ static bool t6_build_timing(u8 *b, u32 khz, u16 w, u16 h, u16 htotal,
 }
 
 /*
- * Timing blocks for the detailed timings of an EDID base block (the only
- * block read from the device). Only what this adapter can show: up to
- * T6_MAX_WIDTH x T6_MAX_HEIGHT, at most 60 Hz, progressive, digital separate
+ * Timing blocks for the detailed timings of the EDID base block. Only what
+ * this output can show: up to its limit (t6_head_set_limits), at most 60 Hz,
+ * progressive, digital separate
  * sync. The pixel clock is checked against t6_head_max_clock() when a
  * timing is used, because the device table is read after the EDID.
  */
@@ -632,7 +633,8 @@ static void t6_build_edid_timings(struct t6_head *head, const u8 *edid)
 
 		if (!khz || (d[17] & 0x80) || (d[17] & 0x18) != 0x18)
 			continue;
-		if (!ha || !va || ha > T6_MAX_WIDTH || va > T6_MAX_HEIGHT ||
+		if (!ha || !va || ha > t6_head_max_width(head) ||
+		    va > t6_head_max_height(head) ||
 		    !hsw || !vsw || hfp + hsw > hb || vfp + vsw > vb)
 			continue;
 		if (!t6_build_timing(t[n], khz, ha, va, ha + hb, ha + hfp, hsw,
@@ -965,14 +967,16 @@ static ssize_t t6_metrics_show(struct device *dev,
 			(long long)atomic64_read(&head->metrics.rect_bytes),
 			t6->usb2, t6->vblank);
 		len += sysfs_emit_at(buf, len,
-			"head%u commit_avg_us=%llu commit_last_us=%llu commit_max_us=%llu export_partial=%lld export_pixels=%lld\n",
+			"head%u commit_avg_us=%llu commit_last_us=%llu commit_max_us=%llu export_partial=%lld export_pixels=%lld bridge_overtaken=%lld bridge_faults=%lld\n",
 			head->output_idx,
 			div64_u64(t6_metrics_avg_ns(&head->metrics.commit_ns_total,
 						    &head->metrics.commit_samples), 1000),
 			div64_u64(READ_ONCE(head->metrics.last_commit_ns), 1000),
 			div64_u64(READ_ONCE(head->metrics.max_commit_ns), 1000),
 			(long long)atomic64_read(&head->metrics.export_partial),
-			(long long)atomic64_read(&head->metrics.export_pixels));
+			(long long)atomic64_read(&head->metrics.export_pixels),
+			(long long)atomic64_read(&head->metrics.bridge_overtaken),
+			(long long)atomic64_read(&head->metrics.bridge_faults));
 		len += sysfs_emit_at(buf, len,
 			"head%u cursor_moves=%lld cursor_uploads=%lld cursor_cache_hits=%lld gamma_uploads=%lld\n",
 			head->output_idx,
@@ -1082,22 +1086,36 @@ static DEVICE_ATTR_RW(t6_head_enable);
  * What the adapter reports about itself, so that users of adapters other
  * than the tested one can show which modes it supports: the raw device
  * information block (request 0xB3) and each output's mode table (request
- * 0x89) as size, refresh and pixel clock. Modes above the driver's limit
- * (T6_MAX_WIDTH x T6_MAX_HEIGHT) are listed too; they are not offered.
- * Both are read once at probe and stay unchanged until disconnect, which
- * removes this file before the DRM device (and the tables) go.
- * Fits one page: 224 hex digits plus at most 2 x 64 lines of 24 bytes.
+ * 0x89) as size, refresh and pixel clock, with the model entry in use and
+ * each output's largest reported and largest offered mode. Modes above an
+ * output's limit are listed too; they are not offered. Both are read once
+ * at probe and stay unchanged until disconnect, which removes this file
+ * before the DRM device (and the tables) go.
+ * Fits one page: about 400 bytes of header lines plus at most 2 x 64 lines
+ * of 24 bytes.
  */
 static ssize_t t6_modes_show(struct device *dev,
 			     struct device_attribute *attr, char *buf)
 {
 	struct usb_interface *intf = to_usb_interface(dev);
 	struct t6_device *t6 = usb_get_intfdata(intf);
+	const struct usb_device_descriptor *desc;
 	unsigned int o, i;
+	char q[8];
 	int len = 0;
 
 	if (!t6)
 		return -ENODEV;
+	desc = &t6->udev->descriptor;
+	t6_quirks_print(t6->quirks, q, sizeof(q));
+	len += sysfs_emit_at(buf, len, "adapter %04x:%04x rev %x.%02x\n",
+			     le16_to_cpu(desc->idVendor),
+			     le16_to_cpu(desc->idProduct),
+			     le16_to_cpu(desc->bcdDevice) >> 8,
+			     le16_to_cpu(desc->bcdDevice) & 0xff);
+	len += sysfs_emit_at(buf, len, "model %s (%s) quirks %s\n",
+			     t6->model->name,
+			     t6_model_status_name(t6->model->status), q);
 	if (t6->device_info_valid)
 		len += sysfs_emit_at(buf, len, "device_info %*phN%*phN\n",
 				     T6_DEVICE_INFO_SIZE / 2, t6->device_info,
@@ -1107,11 +1125,19 @@ static ssize_t t6_modes_show(struct device *dev,
 		len += sysfs_emit_at(buf, len, "device_info none\n");
 	len += sysfs_emit_at(buf, len, "outputs %u max %ux%u\n",
 			     t6->output_count, T6_MAX_WIDTH, T6_MAX_HEIGHT);
+	len += sysfs_emit_at(buf, len, "memory %u MiB layout %s\n", t6->ram_mb,
+			     t6_vram_kind_name(t6->vram.kind));
 	for (o = 0; o < t6->output_count; o++) {
 		const struct t6_head *head = t6_get_head(t6, o);
 
-		len += sysfs_emit_at(buf, len, "output%u entries %u\n", o,
-				     head->mode_table ? head->mode_count : 0);
+		len += sysfs_emit_at(buf, len,
+				     "output%u entries %u largest %ux%u offered %ux%u slot %u KiB\n",
+				     o, head->mode_table ? head->mode_count : 0,
+				     head->table_max_width,
+				     head->table_max_height,
+				     t6_head_max_width(head),
+				     t6_head_max_height(head),
+				     t6->vram.slot_size[o] >> 10);
 		for (i = 0; head->mode_table && i < head->mode_count; i++) {
 			const u8 *e = head->mode_table + i * T6_RES_ENTRY_SIZE;
 
@@ -1251,24 +1277,32 @@ static void t6_reset_head_stream_state(struct t6_head *head)
 
 static void t6_init_head_addressing(struct t6_device *t6, struct t6_head *head)
 {
+	const struct t6_vram_layout *l = &t6->vram;
+	u8 o = head->output_idx;
 	u32 tmp = t6->ram_mb - 18;
 
 	memset(head->fb_slots, 0, sizeof(head->fb_slots));
 	head->cmd_base_addr = 0;
 	head->cmd_limit_addr = 0;
+	head->slot_size = 0;
+	head->region_size = 0;
 
-	if (head->output_idx == 0) {
-		head->fb_addr = (tmp - 12) * 1024 * 1024;
+	if (o == 0 || head->transport == T6_HEAD_TRANSPORT_NV12) {
+		/*
+		 * The vendor's layout (t6_vram_layout): this output's three
+		 * slots. NV12 uses all three; output 0's raw XRGB8888 frame
+		 * (one buffer) starts at the first and may use the region.
+		 */
 		head->cmd_addr = 0;
-		head->fb_slots[0] = head->fb_addr;
+		head->fb_addr = l->slot[o][0];
+		head->fb_slots[0] = l->slot[o][0];
 		head->fb_slot_count = 1;
+		head->region_size = l->region_size[o];
 		if (head->transport == T6_HEAD_TRANSPORT_NV12) {
-			/* Three non-overlapping 4 MiB slots in primary's 12 MiB.
-			 * Each holds up to 1920x1200 NV12 plus framing.
-			 */
-			head->fb_slots[1] = head->fb_addr + 4 * 1024 * 1024;
-			head->fb_slots[2] = head->fb_addr + 8 * 1024 * 1024;
+			head->fb_slots[1] = l->slot[o][1];
+			head->fb_slots[2] = l->slot[o][2];
 			head->fb_slot_count = 3;
+			head->slot_size = l->slot_size[o];
 		}
 	} else if (head->transport == T6_HEAD_TRANSPORT_RAW) {
 		/*
@@ -1291,7 +1325,10 @@ static void t6_init_head_addressing(struct t6_device *t6, struct t6_head *head)
 		head->cmd_base_addr = head->cmd_addr;
 		head->cmd_limit_addr = head->fb_slots[0];
 	} else {
-		/* Secondary JPEG/NV12/userspace: triple-buffer with 3 × 4 MB slots */
+		/*
+		 * Secondary userspace JPEG (experimental): its own 4 MB slots at
+		 * the top and the vendor-style command ring, as before 1.3.0.
+		 */
 		head->cmd_addr = tmp * 1024 * 1024;
 		head->fb_slots[0] = (t6->ram_mb - 12) * 1024 * 1024;
 		head->fb_slots[1] = (t6->ram_mb - 8) * 1024 * 1024;
@@ -1324,6 +1361,7 @@ static void t6_head_defaults(struct t6_device *t6,
 	memset(head, 0, sizeof(*head));
 	head->t6 = t6;
 	head->output_idx = output_idx;
+	t6_head_set_limits(head);
 	head->width = T6_SCANOUT_WIDTH;
 	head->height = T6_SCANOUT_HEIGHT;
 	head->refresh = T6_SCANOUT_REFRESH_HZ;
@@ -1348,6 +1386,7 @@ static void t6_head_defaults(struct t6_device *t6,
 		head->gamma[0][i] = head->gamma[1][i] = head->gamma[2][i] = i;
 	init_waitqueue_head(&head->fb_export_wq);
 	atomic_set(&head->fb_export_seq, 0);
+	atomic_set(&head->bridge_min_seq, 0);
 	t6_reset_head_metrics(head);
 	if (output_idx == 0)
 		head->transport = (t6_primary_nv12 || t6_primary_userspace_nv12) ? T6_HEAD_TRANSPORT_NV12 :
@@ -1552,9 +1591,18 @@ static int t6_alloc_head_buffers(struct t6_device *t6)
 
 	for (idx = 0; idx < t6->output_count; idx++) {
 		struct t6_head *head = t6_get_head(t6, idx);
+		/*
+		 * Sized for the largest mode this output offers (after the mode
+		 * table is read), not the driver's cap: a 3840x2160 output needs
+		 * about 3.6 times the memory of a 1920x1200 one. Rows of XRGB8888
+		 * may be padded to 64 pixels by the desktop's buffers.
+		 */
+		u32 max_w = t6_head_max_width(head);
+		u32 max_h = t6_head_max_height(head);
+		size_t nv12 = (size_t)ALIGN(max_w, 16) * max_h * 3 / 2;
 		u32 frame_size;
 
-		head->tx_buf_size = T6_MAX_WIDTH * T6_MAX_HEIGHT * 4;
+		head->tx_buf_size = (size_t)ALIGN(max_w, 64) * max_h * 4;
 		head->tx_front = kvzalloc(head->tx_buf_size, GFP_KERNEL);
 		head->tx_back = kvzalloc(head->tx_buf_size, GFP_KERNEL);
 		if (!head->tx_front || !head->tx_back)
@@ -1580,8 +1628,7 @@ static int t6_alloc_head_buffers(struct t6_device *t6)
 		/* Pre-allocate JPEG/NV12 staging for non-raw heads */
 		if (head->transport != T6_HEAD_TRANSPORT_RAW) {
 			head->jpeg_staging_size = sizeof(struct t6_flip_header) +
-				ALIGN(T6_MAX_WIDTH, 16) * T6_MAX_HEIGHT * 3 / 2 +
-				T6_JPEG_PADDING_SIZE;
+				nv12 + T6_JPEG_PADDING_SIZE;
 			head->jpeg_staging =
 				kvzalloc(head->jpeg_staging_size, GFP_KERNEL);
 			if (!head->jpeg_staging)
@@ -1591,8 +1638,7 @@ static int t6_alloc_head_buffers(struct t6_device *t6)
 		/* NV12 heads: copies of the frame buffer slots, partial updates */
 		if (head->transport == T6_HEAD_TRANSPORT_NV12 &&
 		    head->fb_slot_count > 1) {
-			size_t slot = (size_t)ALIGN(T6_MAX_WIDTH, 16) *
-				      T6_MAX_HEIGHT * 3 / 2;
+			size_t slot = nv12;
 			unsigned int k;
 
 			head->rect_buf = kmalloc(T6_RECT_FRAG, GFP_KERNEL);
@@ -2297,8 +2343,44 @@ static void t6_read_mode_table(struct t6_device *t6, struct t6_head *head)
 	head->mode_count = i;
 	if (!i)
 		drmm_kfree(&t6->drm, buf);
-	dev_info(&t6->udev->dev, "Output %u: device mode table has %u entries\n",
-		 head->output_idx, i);
+	/*
+	 * The largest mode the output reports, also above the driver's cap,
+	 * and its widest and tallest within what the link allows: the layout
+	 * choice and this output's limit.
+	 */
+	head->table_max_width = 0;
+	head->table_max_height = 0;
+	head->table_widest = 0;
+	head->table_tallest = 0;
+	for (got = 0; got < i; got++) {
+		const u8 *e = buf + got * T6_RES_ENTRY_SIZE;
+		u16 w = t6_blob_u16(e, 8), h = t6_blob_u16(e, 16);
+
+		if (!t6->usb2 || w <= T6_HS_MAX_WIDTH) {
+			head->table_widest = max(head->table_widest, w);
+			head->table_tallest = max(head->table_tallest, h);
+		}
+
+		if ((u32)w * h > (u32)head->table_max_width *
+				 head->table_max_height) {
+			head->table_max_width = w;
+			head->table_max_height = h;
+		}
+	}
+	t6_head_set_limits(head);
+	/*
+	 * The monitor's timings were filtered at the base limit when the
+	 * EDID was read, before this table; with a larger limit they could
+	 * have dropped a larger preferred timing, so build them again. Only
+	 * at probe (read_tables): the EDID worker is not running yet.
+	 */
+	if (head->edid_len >= EDID_LENGTH)
+		t6_build_edid_timings(head, head->edid_data);
+	dev_info(&t6->udev->dev,
+		 "Output %u: device mode table has %u entries (largest %ux%u); offered up to %ux%u\n",
+		 head->output_idx, i, head->table_max_width,
+		 head->table_max_height, t6_head_max_width(head),
+		 t6_head_max_height(head));
 }
 
 /*
@@ -2406,6 +2488,35 @@ static bool t6_adopt_monitor_timing(struct t6_device *t6, struct t6_head *head)
 	return true;
 }
 
+/*
+ * The device memory layout, once the mode tables are known (the vendor
+ * chooses it once, when the adapter is opened). Called at probe before
+ * any frame is sent: the heads take their new slots.
+ */
+static void t6_choose_vram_layout(struct t6_device *t6)
+{
+	struct t6_vram_layout l;
+	bool wide = false;
+	unsigned int idx;
+
+	for (idx = 0; idx < t6->output_count; idx++)
+		if (t6_get_head(t6, idx)->table_widest >= T6_VRAM_WIDE)
+			wide = true;
+	t6_vram_layout(t6->ram_mb, t6->output_count, wide, &l);
+	t6->vram = l;
+	for (idx = 0; idx < t6->output_count; idx++)
+		t6_init_head_addressing(t6, t6_get_head(t6, idx));
+	if (t6->output_count > 1)
+		dev_info(&t6->udev->dev,
+			 "Memory layout: %s, frame slots of %u KiB (output 0) and %u KiB (output 1)\n",
+			 t6_vram_kind_name(l.kind), l.slot_size[0] >> 10,
+			 l.slot_size[1] >> 10);
+	else
+		dev_info(&t6->udev->dev,
+			 "Memory layout: %s, frame slots of %u KiB\n",
+			 t6_vram_kind_name(l.kind), l.slot_size[0] >> 10);
+}
+
 static int t6_chip_init(struct t6_device *t6, bool read_tables)
 {
 	bool init_head[T6_OUTPUT_COUNT] = { false };
@@ -2439,9 +2550,11 @@ static int t6_chip_init(struct t6_device *t6, bool read_tables)
 		return ret;
 
 	/* Once, at probe: get_modes reads these tables without locking. */
-	if (read_tables)
+	if (read_tables) {
 		for (idx = 0; idx < t6->output_count; idx++)
 			t6_read_mode_table(t6, t6_get_head(t6, idx));
+		t6_choose_vram_layout(t6);
+	}
 
 	for (idx = 0; idx < t6->output_count; idx++) {
 		struct t6_head *head = t6_get_head(t6, idx);
@@ -3619,11 +3732,10 @@ static int t6_jpeg_misc_open(struct inode *inode, struct file *file)
 	struct t6_head *head = container_of(misc, struct t6_head, jpeg_miscdev);
 	struct t6_bridge_file *ctx;
 
-	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
-	if (!ctx)
-		return -ENOMEM;
+	ctx = t6_bridge_file_alloc(head);
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
 	drm_dev_get(&head->t6->drm);
-	ctx->head = head;
 	/* First read() still waits for a frame newer than open(). */
 	ctx->seen = atomic_read(&head->fb_export_seq);
 	file->private_data = ctx;
@@ -3635,7 +3747,7 @@ static int t6_jpeg_misc_release(struct inode *inode, struct file *file)
 	struct t6_bridge_file *ctx = file->private_data;
 
 	drm_dev_put(&ctx->head->t6->drm);
-	kfree(ctx);
+	t6_bridge_file_free(ctx);
 	return 0;
 }
 
@@ -3705,8 +3817,10 @@ static ssize_t t6_jpeg_misc_read(struct file *file, char __user *buf,
 	struct t6_bridge_file *ctx = file->private_data;
 	struct t6_head *head = ctx->head;
 	struct t6_device *t6 = head->t6;
-	int seq, ret, idx;
-	size_t frame_len;
+	unsigned int attempt;
+	u8 *bounce = NULL;
+	int seq = 0, ret, idx;
+	size_t frame_len = 0;
 
 	if (*ppos != 0)
 		return -ESPIPE;
@@ -3719,29 +3833,55 @@ static ssize_t t6_jpeg_misc_read(struct file *file, char __user *buf,
 		drm_dev_is_unplugged(&t6->drm));
 	if (ret)
 		return ret;
-	if (!drm_dev_enter(&t6->drm, &idx))
-		return -ENODEV;
-
-	/*
-	 * tx_lock is also held by t6_plane_atomic_update() while it swaps
-	 * fb_export_buf, so the buffer cannot be reused during the copy.
-	 */
-	mutex_lock(&t6->tx_lock);
-	seq = atomic_read(&head->fb_export_seq);
-	frame_len = head->fb_export_len;
-	if (!head->fb_export_buf || !frame_len)
-		ret = -EAGAIN;
-	else if (len < frame_len)
-		ret = -EINVAL;
-	else if (copy_to_user(buf, head->fb_export_buf, frame_len))
+	if (mutex_lock_interruptible(&ctx->rlock))
+		return -ERESTARTSYS;
+	/* User memory never stalls the locks: see struct t6_bridge_file */
+	for (attempt = 0; ; attempt++) {
+		if (attempt == T6_BRIDGE_NOFAULT_TRIES) {
+			bounce = t6_bridge_bounce(&ctx->rbuf, &ctx->rbuf_size,
+						  head->tx_buf_size);
+			if (!bounce) {
+				ret = -ENOMEM;
+				break;
+			}
+		}
+		if (!drm_dev_enter(&t6->drm, &idx)) {
+			ret = -ENODEV;
+			break;
+		}
+		/*
+		 * tx_lock is also held by t6_plane_atomic_update() while it swaps
+		 * fb_export_buf, so the buffer cannot be reused during the copy.
+		 */
+		mutex_lock(&t6->tx_lock);
+		seq = atomic_read(&head->fb_export_seq);
+		frame_len = head->fb_export_len;
+		ret = 0;
+		if (!head->fb_export_buf || !frame_len)
+			ret = -EAGAIN;
+		else if (len < frame_len || (bounce && frame_len > ctx->rbuf_size))
+			ret = -EINVAL;
+		else if (bounce)
+			memcpy(bounce, head->fb_export_buf, frame_len);
+		else if (copy_to_user_nofault(buf, head->fb_export_buf, frame_len))
+			ret = T6_BRIDGE_FAULTED;
+		mutex_unlock(&t6->tx_lock);
+		drm_dev_exit(idx);
+		if (ret != T6_BRIDGE_FAULTED)
+			break;
+		atomic64_inc(&head->metrics.bridge_faults);
+		if (fault_in_writeable(buf, frame_len)) {
+			ret = -EFAULT;
+			break;
+		}
+	}
+	if (!ret && bounce && copy_to_user(buf, bounce, frame_len))
 		ret = -EFAULT;
-	else
-		ret = frame_len;
-	if (ret > 0)
+	if (!ret) {
 		ctx->seen = seq;
-	mutex_unlock(&t6->tx_lock);
-	drm_dev_exit(idx);
-
+		ret = frame_len;
+	}
+	mutex_unlock(&ctx->rlock);
 	return ret;
 }
 
@@ -5419,7 +5559,7 @@ static const struct drm_driver t6_drm_driver = {
 	.desc = DRIVER_DESC,
 #ifdef T6_HAVE_DRM_DRIVER_DATE
 	/* 6.10 and older warn once when DRM_IOCTL_VERSION finds no date */
-	.date = "20261212",
+	.date = "20261217",
 #endif
 	.major = 1,
 	.minor = 0,
@@ -5637,6 +5777,7 @@ static int t6_usb_probe(struct usb_interface *intf,
 	drm = &t6->drm;
 	t6->udev = usb_get_dev(udev);
 	t6->intf = intf;
+	t6_model_init(t6, id);
 	t6->manual_only = t6_manual_only;
 	t6->io_faulted = false;
 	t6->io_last_error = 0;
@@ -5680,6 +5821,16 @@ static int t6_usb_probe(struct usb_interface *intf,
 			 READ_ONCE(t6_partial_updates) ? "" :
 			 "; partial_updates=0 sends whole frames, which is slow here");
 	t6_read_device_info(t6);
+	if ((t6->quirks & T6_QUIRK_NO_GAMMA) && t6->has_gamma) {
+		t6->has_gamma = false;
+		dev_info(&intf->dev, "Quirk: no gamma tables\n");
+	}
+	if ((t6->quirks & T6_QUIRK_FIRST_OUTPUT) && t6->output_count > 1) {
+		t6->output_count = 1;
+		dev_info(&intf->dev, "Quirk: driving output 0 only\n");
+	}
+	/* Provisional until the mode tables are read (t6_chip_init) */
+	t6_vram_layout(t6->ram_mb, t6->output_count, false, &t6->vram);
 
 	/*
 	 * Every head gets its defaults (timers, work items and wait queues
@@ -5749,16 +5900,20 @@ static int t6_usb_probe(struct usb_interface *intf,
 		goto err_buffers;
 	}
 
-	ret = t6_alloc_head_buffers(t6);
-	if (ret < 0) {
-		ret = -ENOMEM;
-		goto err_buffers;
-	}
-
-	/* Initialize T6 chip; this also reads each output's mode table. */
+	/*
+	 * Initialize T6 chip; this also reads each output's mode table, which
+	 * sets the output's limit and so the size of its buffers. Chip init
+	 * sends no frames.
+	 */
 	ret = t6_chip_init(t6, true);
 	if (ret < 0) {
 		dev_err(&intf->dev, "Chip init failed: %d\n", ret);
+		goto err_buffers;
+	}
+
+	ret = t6_alloc_head_buffers(t6);
+	if (ret < 0) {
+		ret = -ENOMEM;
 		goto err_buffers;
 	}
 
@@ -6211,13 +6366,7 @@ static int t6_usb_resume(struct usb_interface *intf)
  * ------------------------------------------------------------------
  */
 
-static const struct usb_device_id t6_ids[] = {
-	{ USB_DEVICE(T6_VID, T6_PID) },
-	{ USB_DEVICE(T6_VID, T6_PID_DUAL) },
-	{ }
-};
-MODULE_DEVICE_TABLE(usb, t6_ids);
-
+/* t6_ids, the IDs with their model entries, is in trigger6_model.c */
 static struct usb_driver t6_usb_driver = {
 	.name = DRIVER_NAME,
 	.probe = t6_usb_probe,
@@ -6233,7 +6382,7 @@ MODULE_AUTHOR("Authentra / Ralph Friedman");
 MODULE_DESCRIPTION(DRIVER_DESC);
 MODULE_LICENSE("GPL");
 
-MODULE_VERSION("1.2.2-beta1");
+MODULE_VERSION("1.3.0-beta1");
 
 #ifdef T6_KUNIT
 #include "tests/trigger6_drv_kunit.c"

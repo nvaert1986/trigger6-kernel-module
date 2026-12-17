@@ -15,5 +15,5 @@ cppcheck -q --std=c11 --enable=warning,portability,performance --inline-suppr \
 	--include=tests/cppcheck-kernel.h \
 	--suppress='arithOperationsOnVoidPointer:kernel/*' \
 	kernel/trigger6_drv.c kernel/trigger6_connector.c kernel/trigger6_codec.c \
-	kernel/trigger6_audio.c userspace/trigger6-fast.c
+	kernel/trigger6_audio.c kernel/trigger6_model.c userspace/trigger6-fast.c
 echo "ok   cppcheck $(cppcheck --version | cut -d' ' -f2): driver and helper"
