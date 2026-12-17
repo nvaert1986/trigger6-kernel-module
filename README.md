@@ -20,11 +20,12 @@ hardware. See
 
 > **1.3.0-beta1 (pre-release, experimental): higher resolutions.** Each output now offers modes up to what its own
 > mode table lists: on the adapters seen so far up to **3840x2160 @ 30 Hz and 2560x1440 @ 60 Hz on output 0**, and up
-> to 2048x1152 @ 60 Hz on output 1 of the j5create JCA365, over USB 3 (over USB 2 still at most 2048 wide). It also
-> lays out the adapter's memory as the vendor's driver does, binds to the j5create JUA254 (`0711:5600`, untested) and
-> adds an adapter model table with a `quirks=` parameter. **This version is experimental: it is built and
-> unit-tested, but not yet run on an adapter.** It moves where frames sit in the adapter's memory on every adapter,
-> so it can show a broken picture even at 1920x1080. **1.2.1 remains the latest stable release;** to go back, see the
+> to 2048x1152 @ 60 Hz on output 1 of the j5create JCA365, over USB 3 (over USB 2 still at most 2048 wide). What an
+> adapter offers depends on its own table: the StarTech USB32HDES tested here lists at most 2048x1152. It also lays
+> out the adapter's memory as the vendor's driver does, binds to the j5create JUA254 (`0711:5600`, untested) and adds
+> an adapter model table with a `quirks=` parameter. **This version is experimental.** It runs on the StarTech
+> USB32HDES at 1920x1080 (picture, video, USB and HDMI replug, no errors); **modes above 1920x1200 are not yet tested
+> on an adapter.** **1.2.1 remains the latest stable release;** to go back, see the
 > [1.3.0-beta1 entry](#130-beta1-2026-12-17). Reports, good or bad, are welcome in an
 > [issue](https://github.com/nvaert1986/trigger6-kernel-module/issues).
 
@@ -101,7 +102,8 @@ hardware. See
 | 1.0.3 monitor test | Gentoo, Linux 6.18.59, KDE Plasma (Wayland), seven monitors from three brands: each detected on plug-in, set to its native mode, clean picture, no errors |
 | 1.1.0-beta1 audio test | Gentoo, Linux 6.18.59, KDE Plasma (Wayland), PipeWire: sound card registered, playback through `aplay` and PipeWire, USB transfers checked with usbmon. **Not heard**: no monitor with speakers or audio output available |
 | 1.1.0-beta3 audio test (by ear) | Gentoo, Linux 6.18.59, KDE Plasma (Wayland), PipeWire, iiyama PL2595W (2 x 2 W speakers, OSD Audio Source = HDMI): audio heard, 4532 packets with 0 underruns (`audio_fills=0`), no USB errors; ELD "PL2595W" with LPCM 2 ch 32/44.1/48 kHz 16/20/24 bit, jack plugged; after an HDMI replug during playback the audio came back by itself (engine restarted, still 0 underruns) |
-| 1.3.0-beta1 builds | Linux 6.18.67 (`W=1`, sparse, no warnings), KUnit 23 of 23 with KASAN (Linux 6.12); not yet run on the adapter |
+| 1.3.0-beta1 adapter test | Gentoo, Linux 6.18.67, KDE Plasma (Wayland), StarTech USB32HDES on USB 3, Dell P2422H at 1920x1080 @ 60 Hz, module signed and loaded by hand: new memory layout (one output, 16 MiB slots from address 0), clean picture; full-screen video: 63 desktop updates per second, 31 new frames sent (a 30 fps video; the identical ones skipped), about 10 ms of USB time per full frame; helper running, `bridge_faults=1` (first frame only), `bridge_overtaken=0`; USB replug (helper restarted by udev) and HDMI replug clean; no errors. This adapter's mode table lists at most 2048x1152 (30 entries), so modes above 1920x1200 could not be tried here |
+| 1.3.0-beta1 builds | Linux 6.18.67 (`W=1`, sparse, no warnings), KUnit 23 of 23 with KASAN (Linux 6.12); packages install-tested in containers (Debian 13 6.12, Fedora 45 7.3.9, Arch Linux 7.3.9, DKMS build signed) |
 | 1.2.2-beta1 builds | Linux 6.18.67 (`W=1`, no warnings); not yet run on the adapter |
 | JCA365 user test | By the reporter of [issue #1](https://github.com/nvaert1986/trigger6-kernel-module/issues/1), with 1.2.1 and a manual binding (`new_id`): Fedora 45, kernel 7.3.8, GNOME and COSMIC on Wayland, Dell laptop with its own screen and HDMI output: both adapter outputs at 1920x1080 or 1920x1200 at 60 Hz at the same time (four screens), HDMI replug on each output, USB replug, suspend and resume (s2idle, one cycle), mode changes on both outputs, no errors in `t6_metrics`; HDMI audio: sound card works, not heard (monitors without speakers likely) |
 | 1.2.1 adapter test | Gentoo, Linux 6.18.64, KDE Plasma (Wayland), Secure Boot, Dell P2422H: helper started by udev as a system service, bridge node refused to the desktop user, picture, mode changes, video, HDMI and USB replug (new service instance), screen off and on, no errors; suspend not tested, audio not tested |
@@ -693,8 +695,8 @@ For example `modprobe trigger6 quirks=0711:561a:f`, or permanently in `/etc/modp
 
 ### 1.3.0-beta1 (2026-12-17)
 
-**Pre-release, experimental: higher resolutions, the vendor's memory layout and adapter models. Built and
-unit-tested, not yet run on an adapter.** 1.2.1 remains the latest stable release. 1.3.0-beta1 contains everything
+**Pre-release, experimental: higher resolutions, the vendor's memory layout and adapter models. Runs on the
+StarTech USB32HDES at 1920x1080; modes above 1920x1200 not yet tested on an adapter.** 1.2.1 remains the latest stable release. 1.3.0-beta1 contains everything
 of 1.2.2-beta1; there is no 1.2.2-beta2 (its JUA254 entry and documentation went into this beta). The limits come
 from the mode tables of a JCA365 and a `0711:5601` adapter that a user sent in
 [issue #1](https://github.com/nvaert1986/trigger6-kernel-module/issues/1); they match the vendor's own limits.
@@ -734,9 +736,8 @@ adapter directly on a USB 3 port, a monitor above 1920x1200 on output 0. Please 
     wide, in a fixed split that gives output 0 slots for 3840x2160 and output 1 slots for 2048x1152. Before, the
     driver used fixed 4 MiB slots that only held 1920x1200. A mode is only offered when its frame fits the output's
     slot. The kernel log and `t6_modes` show the layout (`memory`, `slot`). The experimental output 1 transports
-    (`experimental_secondary_raw`, `secondary_userspace_jpeg`) keep their old addresses. The limit stays at
-    1920x1200 until larger modes are tested on a JCA365. **This moves output 0's frames on every adapter and is not
-    yet tested on hardware.**
+    (`experimental_secondary_raw`, `secondary_userspace_jpeg`) keep their old addresses. **This moves output 0's
+    frames on every adapter;** tested on the StarTech USB32HDES (one output) at 1920x1080, not yet with two outputs.
 81. **Larger modes, up to what each output's own mode table lists.** The limit per output is now the widest and the
     tallest entry of its mode table, taken independently as the vendor's driver does, at least 1920x1200 and at most
     4096x2160 (before: 1920x1200 for every output). On a USB 2 link nothing wider than 2048 is offered, as before. The
@@ -750,7 +751,8 @@ adapter directly on a USB 3 port, a monitor above 1920x1200 on output 0. Please 
     `trigger6-fast` accepts frames up to 4096x2160 (before: 1920x1200); an older helper refuses frames above
     1920x1200, and the driver then converts them itself. The monitor's own timings are checked against the output's
     new limit as well, also at the first plug-in (the EDID is read before the mode table, so they are built again once
-    the table is in). **Not yet tested on an adapter.**
+    the table is in). **Modes above 1920x1200 are not yet tested on an adapter;** the StarTech USB32HDES tested here
+    lists at most 2048x1152.
 82. **j5create JUA254 (`0711:5600`) bound, untested.** A single-output adapter with the same chip, firmware revision
     (10.10), 58 MB of memory and mode table as the j5create A8640H (`0711:5601`), according to two other projects that
     support it (mct-linux and jua254-linux-driver). It has its own entry in the model table. If you have one, please
@@ -762,7 +764,8 @@ adapter directly on a USB 3 port, a monitor above 1920x1200 on output 0. Please 
 
 **Testing status, stated plainly:** builds without warnings (`W=1`, sparse) against Linux 6.18.67, and in CI against
 Ubuntu 24.04 (6.8), Debian 13 (6.12) and the newest Arch Linux kernel; KUnit 23 of 23 with KASAN; packages
-install-tested in containers. **Not yet run on an adapter.**
+install-tested in containers. Runs on the StarTech USB32HDES at 1920x1080 over USB 3 (see
+[Tested configuration](#tested-configuration)). **Not yet tested: modes above 1920x1200, the JCA365 with this version.**
 
 ### 1.2.2-beta1 (2026-12-12)
 
