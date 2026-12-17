@@ -5559,7 +5559,7 @@ static const struct drm_driver t6_drm_driver = {
 	.desc = DRIVER_DESC,
 #ifdef T6_HAVE_DRM_DRIVER_DATE
 	/* 6.10 and older warn once when DRM_IOCTL_VERSION finds no date */
-	.date = "20261212",
+	.date = "20261217",
 #endif
 	.major = 1,
 	.minor = 0,
