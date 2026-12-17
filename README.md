@@ -1,4 +1,4 @@
-# MCT Trigger 6 (T6) USB display driver for Linux, release `1.2.2-beta1`
+# MCT Trigger 6 (T6) USB display driver for Linux, release `1.3.0-beta1`
 
 An out-of-tree Linux DRM/KMS kernel driver and a small user-space helper for the MCT "T6 USB Station" (Trigger 6)
 chipset, as found in the Trigger 6 version of the **StarTech USB32HDES** USB 3.0 to HDMI adapter and, since
@@ -583,12 +583,13 @@ Set one at load time with `modprobe trigger6 name=value`.
 * Validated: 1920x1080 @ 60 Hz on six monitors and 1920x1200 @ 60 Hz (the adapter's maximum) on one, plus the mode
   switches listed in the checklist. Other modes are offered but were not all tried.
 * Offered modes: the built-in ones (1920x1080 @ 60/30, 1600x900, 1280x1024, 1280x800, 1280x720, 1024x768, 800x600,
-  640x480) plus every other mode in the adapter's own mode table up to 1920x1200 and 60 Hz (on the captured adapter:
+  640x480) plus every other mode in the adapter's own mode table up to 60 Hz and, since 1.3.0 (item 81), up to the
+  widest and tallest entry of that output's table (before: 1920x1200) (on the captured adapter:
   1920x1080@50, 1360x768, 1366x768, 1440x900, 1680x1050, 1600x1200, 1920x1200 and more). The adapter is specified for
   at most 60 Hz, so the 75 Hz entries in its table are not offered. With a readable EDID, modes larger than any mode
   the monitor lists, or outside its refresh and pixel clock limits, are left out (item 28): on a 1080p monitor with a
   48-100 Hz range that removes 1920x1200, 1600x1200 and 1920x1080@30. The monitor's own detailed timings are offered
-  as well, up to 1920x1200, 60 Hz and the fastest clock in the adapter's table (item 31).
+  as well, up to the same size limit, 60 Hz and the fastest clock in the adapter's table (item 31).
 * HDMI audio (1.1.0 beta): playback only (48 kHz, 16-bit, stereo), as the adapter reports. Heard on one monitor
   with built-in speakers (iiyama PL2595W, see [Tested configuration](#tested-configuration)); not tried on a TV or
   an AV receiver, or with other sample rates (the adapter offers only 48 kHz; PipeWire resamples). The monitor's
@@ -681,10 +682,11 @@ For example `modprobe trigger6 quirks=0711:561a:f`, or permanently in `/etc/modp
 
 ## Changelog
 
-### 1.3.0 (in development)
+### 1.3.0-beta1 (unreleased)
 
-Work on the `release/1.3.0` branch, not released. Higher resolutions (above 1920x1200) are the goal of 1.3.0 and wait
-for the mode tables of a JCA365 (`t6_modes`); what is done so far changes nothing for the two supported adapters:
+Work on the `release/1.3.0` branch, not released yet. Higher resolutions (above 1920x1200) are the goal of 1.3.0. The
+JCA365 mode tables arrived on 2026-12-17 (issue #1) and match the vendor's limits; item 81 raises the limit from them.
+Nothing of this is tested on an adapter yet:
 
 76. **Adapter models.** A model table with a name, test status, per-output size limits and quirks per USB ID
     (`kernel/trigger6_model.c`); an adapter without an entry gets a generic one. The kernel log and `t6_modes` name the
@@ -711,6 +713,20 @@ for the mode tables of a JCA365 (`t6_modes`); what is done so far changes nothin
     (`experimental_secondary_raw`, `secondary_userspace_jpeg`) keep their old addresses. The limit stays at
     1920x1200 until larger modes are tested on a JCA365. **This moves output 0's frames on every adapter and is not
     yet tested on hardware.**
+81. **Larger modes, up to what each output's own mode table lists.** The limit per output is now the widest and the
+    tallest entry of its mode table, taken independently as the vendor's driver does, at least 1920x1200 and at most
+    4096x2160 (before: 1920x1200 for every output). On a USB 2 link nothing wider than 2048 is offered, as before. The
+    JCA365 and a `0711:5601` adapter in issue #1 report up to 3840x2160 @ 30 Hz (and 2560x1440 @ 60 Hz) on output 0;
+    output 1 of the JCA365 reports up to 2048x1152 @ 60 Hz. Modes above 60 Hz are still not offered, and a mode is
+    only offered when its frame fits the output's memory slot (item 80) and its pixel clock is at most the fastest in
+    the output's table (297 MHz and 197 MHz on these adapters, under the vendor's own limits of 300 and 210 MHz for
+    monitor timings). Each output's frame buffers are now sized for its own limit after the mode table is read,
+    instead of for the driver's cap: an output that goes up to 3840x2160 takes about 3.6 times the host memory of a
+    1920x1200 one (about 180 MB instead of about 50 MB), an output up to 2048x1152 about as much as before.
+    `trigger6-fast` accepts frames up to 4096x2160 (before: 1920x1200); an older helper refuses frames above
+    1920x1200, and the driver then converts them itself. The monitor's own timings are checked against the output's
+    new limit as well, also at the first plug-in (the EDID is read before the mode table, so they are built again once
+    the table is in). **Not yet tested on an adapter.**
 
 ### 1.2.2-beta1 (2026-12-12)
 
@@ -1625,6 +1641,8 @@ original companion tools goes to the original author. The copyright notice
 * The user-space SIMD bridge (`trigger6_bridge.h`, `trigger6-fast`), the asynchronous two-URB USB path and the removal of per-frame copies.
 * `0.9.0-r9`: review fixes for fault recovery, probe error handling, output switch-off, suspend/resume, mode handling and the helper, plus corrected 1080p timing and volume request data.
 * `1.0.0`: init and mode-set sequence, interrupt endpoint, the adapter's own mode table and sync encoding (see [Changelog](#changelog)).
+* `1.3.0-beta1` (unreleased): larger modes up to each output's own mode table (3840x2160 @ 30 Hz on output 0), the vendor's
+  memory layout, adapter model table and `quirks=`, helper copies without page faults.
 * `1.2.2-beta1`: j5create JCA365 (`0711:561a`), `t6_modes`, workqueue and cursor warnings fixed, review fixes.
 * `1.2.1`: review fixes: helper as a sandboxed system service, atomic mode sets checked, two unplug races closed, kernel 6.8 supported.
 * `1.2.1-beta1`: no read past the framebuffer after a monitor swap on Xorg, helper also started at login, builds on 6.8.
