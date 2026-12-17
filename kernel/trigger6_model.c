@@ -181,27 +181,40 @@ static u16 t6_limit(u16 model, u16 cap)
 	return model && model < cap ? model : cap;
 }
 
-/* The largest mode offered on @head: the driver's cap, lowered by the model. */
+/*
+ * The largest mode offered on @head, which also sizes its frame buffers: the
+ * widest and the tallest entry of its mode table that the link allows, at
+ * least T6_BASE_MAX_* and at most the driver's cap, lowered by the model.
+ * On USB 2 nothing wider than 2048 (F2.4). Called with the defaults and again
+ * once the table is read.
+ */
 void t6_head_set_limits(struct t6_head *head)
 {
-	const struct t6_model *m = head->t6 ? head->t6->model : NULL;
+	const struct t6_device *t6 = head->t6;
+	const struct t6_model *m = t6 ? t6->model : NULL;
 	unsigned int o = head->output_idx;
+	u16 w = max_t(u16, head->table_widest, T6_BASE_MAX_WIDTH);
+	u16 h = max_t(u16, head->table_tallest, T6_BASE_MAX_HEIGHT);
 
+	w = min_t(u16, w, T6_MAX_WIDTH);
+	h = min_t(u16, h, T6_MAX_HEIGHT);
+	if (t6 && t6->usb2)
+		w = min_t(u16, w, T6_HS_MAX_WIDTH);
 	head->max_width = t6_limit(m && o < T6_OUTPUT_COUNT ?
-				   m->max_width[o] : 0, T6_MAX_WIDTH);
+				   m->max_width[o] : 0, w);
 	head->max_height = t6_limit(m && o < T6_OUTPUT_COUNT ?
-				    m->max_height[o] : 0, T6_MAX_HEIGHT);
+				    m->max_height[o] : 0, h);
 }
 
-/* 0 (limits not set yet) counts as the driver's cap */
+/* 0 (limits not set yet) counts as the base limit */
 u16 t6_head_max_width(const struct t6_head *head)
 {
-	return head->max_width ?: T6_MAX_WIDTH;
+	return head->max_width ?: T6_BASE_MAX_WIDTH;
 }
 
 u16 t6_head_max_height(const struct t6_head *head)
 {
-	return head->max_height ?: T6_MAX_HEIGHT;
+	return head->max_height ?: T6_BASE_MAX_HEIGHT;
 }
 
 /*

@@ -293,17 +293,48 @@ static void t6_test_head_limits(struct kunit *test)
 	struct t6_head *head = t6_test_head(test);
 	struct drm_display_mode mode = { }, m;
 
-	/* not set yet: the cap */
-	KUNIT_EXPECT_EQ(test, t6_head_max_width(head), (u16)T6_MAX_WIDTH);
-	KUNIT_EXPECT_EQ(test, t6_head_max_height(head), (u16)T6_MAX_HEIGHT);
+	/* not set yet, and no mode table: the base limit */
+	KUNIT_EXPECT_EQ(test, t6_head_max_width(head), (u16)T6_BASE_MAX_WIDTH);
+	KUNIT_EXPECT_EQ(test, t6_head_max_height(head), (u16)T6_BASE_MAX_HEIGHT);
+	t6_head_set_limits(head);
+	KUNIT_EXPECT_EQ(test, head->max_width, (u16)T6_BASE_MAX_WIDTH);
+	KUNIT_EXPECT_EQ(test, head->max_height, (u16)T6_BASE_MAX_HEIGHT);
+
+	/* the table's widest and tallest entries, taken independently (F2.3) */
+	head->table_widest = 3840;
+	head->table_tallest = 2160;
+	t6_head_set_limits(head);
+	KUNIT_EXPECT_EQ(test, head->max_width, 3840);
+	KUNIT_EXPECT_EQ(test, head->max_height, 2160);
+	/* a table below the base limit does not lower it */
+	head->table_widest = 1600;
+	head->table_tallest = 1200;
+	t6_head_set_limits(head);
+	KUNIT_EXPECT_EQ(test, head->max_width, (u16)T6_BASE_MAX_WIDTH);
+	KUNIT_EXPECT_EQ(test, head->max_height, (u16)T6_BASE_MAX_HEIGHT);
+	/* above the driver's cap: the cap */
+	head->table_widest = 5120;
+	head->table_tallest = 2880;
 	t6_head_set_limits(head);
 	KUNIT_EXPECT_EQ(test, head->max_width, (u16)T6_MAX_WIDTH);
+	KUNIT_EXPECT_EQ(test, head->max_height, (u16)T6_MAX_HEIGHT);
+	/* USB 2: nothing wider than 2048 (F2.4) */
+	head->t6->usb2 = true;
+	head->table_widest = 2048;	/* the table scan skips wider entries */
+	head->table_tallest = 1200;
+	t6_head_set_limits(head);
+	KUNIT_EXPECT_EQ(test, head->max_width, (u16)T6_HS_MAX_WIDTH);
+	KUNIT_EXPECT_EQ(test, head->max_height, 1200);
+	head->t6->usb2 = false;
 
+	/* the model lowers the limit, never raises it */
+	head->table_widest = 3840;
+	head->table_tallest = 2160;
 	head->t6->model = &model;
 	head->output_idx = 0;
-	t6_head_set_limits(head);	/* above the cap: the cap */
-	KUNIT_EXPECT_EQ(test, head->max_width, (u16)T6_MAX_WIDTH);
-	KUNIT_EXPECT_EQ(test, head->max_height, (u16)T6_MAX_HEIGHT);
+	t6_head_set_limits(head);	/* model above the table: the table */
+	KUNIT_EXPECT_EQ(test, head->max_width, 3840);
+	KUNIT_EXPECT_EQ(test, head->max_height, 2160);
 	head->output_idx = 1;
 	t6_head_set_limits(head);
 	KUNIT_EXPECT_EQ(test, head->max_width, 1280);

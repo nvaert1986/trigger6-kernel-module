@@ -1591,9 +1591,18 @@ static int t6_alloc_head_buffers(struct t6_device *t6)
 
 	for (idx = 0; idx < t6->output_count; idx++) {
 		struct t6_head *head = t6_get_head(t6, idx);
+		/*
+		 * Sized for the largest mode this output offers (after the mode
+		 * table is read), not the driver's cap: a 3840x2160 output needs
+		 * about 3.6 times the memory of a 1920x1200 one. Rows of XRGB8888
+		 * may be padded to 64 pixels by the desktop's buffers.
+		 */
+		u32 max_w = t6_head_max_width(head);
+		u32 max_h = t6_head_max_height(head);
+		size_t nv12 = (size_t)ALIGN(max_w, 16) * max_h * 3 / 2;
 		u32 frame_size;
 
-		head->tx_buf_size = T6_MAX_WIDTH * T6_MAX_HEIGHT * 4;
+		head->tx_buf_size = (size_t)ALIGN(max_w, 64) * max_h * 4;
 		head->tx_front = kvzalloc(head->tx_buf_size, GFP_KERNEL);
 		head->tx_back = kvzalloc(head->tx_buf_size, GFP_KERNEL);
 		if (!head->tx_front || !head->tx_back)
@@ -1619,8 +1628,7 @@ static int t6_alloc_head_buffers(struct t6_device *t6)
 		/* Pre-allocate JPEG/NV12 staging for non-raw heads */
 		if (head->transport != T6_HEAD_TRANSPORT_RAW) {
 			head->jpeg_staging_size = sizeof(struct t6_flip_header) +
-				ALIGN(T6_MAX_WIDTH, 16) * T6_MAX_HEIGHT * 3 / 2 +
-				T6_JPEG_PADDING_SIZE;
+				nv12 + T6_JPEG_PADDING_SIZE;
 			head->jpeg_staging =
 				kvzalloc(head->jpeg_staging_size, GFP_KERNEL);
 			if (!head->jpeg_staging)
@@ -1630,8 +1638,7 @@ static int t6_alloc_head_buffers(struct t6_device *t6)
 		/* NV12 heads: copies of the frame buffer slots, partial updates */
 		if (head->transport == T6_HEAD_TRANSPORT_NV12 &&
 		    head->fb_slot_count > 1) {
-			size_t slot = (size_t)ALIGN(T6_MAX_WIDTH, 16) *
-				      T6_MAX_HEIGHT * 3 / 2;
+			size_t slot = nv12;
 			unsigned int k;
 
 			head->rect_buf = kmalloc(T6_RECT_FRAG, GFP_KERNEL);
@@ -2338,17 +2345,21 @@ static void t6_read_mode_table(struct t6_device *t6, struct t6_head *head)
 		drmm_kfree(&t6->drm, buf);
 	/*
 	 * The largest mode the output reports, also above the driver's cap,
-	 * and its widest within what the link allows (the layout choice).
+	 * and its widest and tallest within what the link allows: the layout
+	 * choice and this output's limit.
 	 */
 	head->table_max_width = 0;
 	head->table_max_height = 0;
 	head->table_widest = 0;
+	head->table_tallest = 0;
 	for (got = 0; got < i; got++) {
 		const u8 *e = buf + got * T6_RES_ENTRY_SIZE;
 		u16 w = t6_blob_u16(e, 8), h = t6_blob_u16(e, 16);
 
-		if (w > head->table_widest && (!t6->usb2 || w <= T6_HS_MAX_WIDTH))
-			head->table_widest = w;
+		if (!t6->usb2 || w <= T6_HS_MAX_WIDTH) {
+			head->table_widest = max(head->table_widest, w);
+			head->table_tallest = max(head->table_tallest, h);
+		}
 
 		if ((u32)w * h > (u32)head->table_max_width *
 				 head->table_max_height) {
@@ -2356,6 +2367,15 @@ static void t6_read_mode_table(struct t6_device *t6, struct t6_head *head)
 			head->table_max_height = h;
 		}
 	}
+	t6_head_set_limits(head);
+	/*
+	 * The monitor's timings were filtered at the base limit when the
+	 * EDID was read, before this table; with a larger limit they could
+	 * have dropped a larger preferred timing, so build them again. Only
+	 * at probe (read_tables): the EDID worker is not running yet.
+	 */
+	if (head->edid_len >= EDID_LENGTH)
+		t6_build_edid_timings(head, head->edid_data);
 	dev_info(&t6->udev->dev,
 		 "Output %u: device mode table has %u entries (largest %ux%u); offered up to %ux%u\n",
 		 head->output_idx, i, head->table_max_width,
@@ -5880,16 +5900,20 @@ static int t6_usb_probe(struct usb_interface *intf,
 		goto err_buffers;
 	}
 
-	ret = t6_alloc_head_buffers(t6);
-	if (ret < 0) {
-		ret = -ENOMEM;
-		goto err_buffers;
-	}
-
-	/* Initialize T6 chip; this also reads each output's mode table. */
+	/*
+	 * Initialize T6 chip; this also reads each output's mode table, which
+	 * sets the output's limit and so the size of its buffers. Chip init
+	 * sends no frames.
+	 */
 	ret = t6_chip_init(t6, true);
 	if (ret < 0) {
 		dev_err(&intf->dev, "Chip init failed: %d\n", ret);
+		goto err_buffers;
+	}
+
+	ret = t6_alloc_head_buffers(t6);
+	if (ret < 0) {
+		ret = -ENOMEM;
 		goto err_buffers;
 	}
 
@@ -6358,7 +6382,7 @@ MODULE_AUTHOR("Authentra / Ralph Friedman");
 MODULE_DESCRIPTION(DRIVER_DESC);
 MODULE_LICENSE("GPL");
 
-MODULE_VERSION("1.2.2-beta1");
+MODULE_VERSION("1.3.0-beta1");
 
 #ifdef T6_KUNIT
 #include "tests/trigger6_drv_kunit.c"

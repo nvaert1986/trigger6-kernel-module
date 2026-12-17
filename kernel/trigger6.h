@@ -35,8 +35,16 @@
 #include <linux/hrtimer.h>
 
 #define T6_JPEG_QUALITY_DEFAULT	40
-#define T6_MAX_WIDTH		1920
-#define T6_MAX_HEIGHT		1200
+/*
+ * The driver's cap. Each output is limited further to the largest width and
+ * height in its own mode table (spec 1.3.0-large-modes F2.3), but never
+ * below T6_BASE_MAX_* (built-in modes, monitor timings, adapters without a
+ * table).
+ */
+#define T6_MAX_WIDTH		4096
+#define T6_MAX_HEIGHT		2160
+#define T6_BASE_MAX_WIDTH	1920
+#define T6_BASE_MAX_HEIGHT	1200
 #define T6_SCANOUT_WIDTH	1920
 #define T6_SCANOUT_HEIGHT	1080
 #define T6_SCANOUT_REFRESH_HZ	60
@@ -385,10 +393,14 @@ struct t6_head {
 	unsigned int mode_count;
 	/* Largest mode in that table (by area), for t6_modes; 0 = no table */
 	u16 table_max_width, table_max_height;
-	/* Largest mode offered on this output: driver cap and model limit */
+	/* Largest mode offered on this output (t6_head_set_limits) */
 	u16 max_width, max_height;
-	/* Widest mode in the table (after the USB 2 clamp): picks the layout */
-	u16 table_widest;
+	/*
+	 * Widest and tallest mode in the table that the link allows (USB 2:
+	 * nothing wider than 2048, F2.4); taken independently (F2.3). The
+	 * widest picks the layout, both set this output's limit.
+	 */
+	u16 table_widest, table_tallest;
 	/*
 	 * This output's share of device memory (t6_vram_layout): the bytes
 	 * one frame slot and the whole region hold; 0 = not from the layout

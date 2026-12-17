@@ -277,7 +277,8 @@ static ssize_t t6_bridge_write(struct file *file, const char __user *buf,
 	pitch = ALIGN(width, 16);
 	if (le32_to_cpu(packet.magic) != T6_BRIDGE_MAGIC ||
 	    le32_to_cpu(packet.format) != T6_FMT_NV12 ||
-	    !width || !height || width > T6_MAX_WIDTH || height > T6_MAX_HEIGHT ||
+	    !width || !height || width > t6_head_max_width(head) ||
+	    height > t6_head_max_height(head) ||
 	    (width & 1) || (height & 1) || le32_to_cpu(packet.stride) != pitch)
 		return -EINVAL;
 	bytes = pitch * height * 3 / 2;
