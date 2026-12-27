@@ -443,6 +443,71 @@ static void t6_test_frame_fits(struct kunit *test)
 	KUNIT_EXPECT_FALSE(test, t6_head_frame_fits(head, 3840, 2160));
 }
 
+/*
+ * An unchanged picture is skipped, but not after the stream was restarted
+ * (issue #1: a reconnected monitor got no new frame), and a frame that was
+ * sent before a restart does not count as shown afterwards.
+ */
+static void t6_test_restart_sends_whole_frame(struct kunit *test)
+{
+	struct t6_head *head = t6_test_head(test);
+	struct t6_frame_damage dmg;
+	size_t len = 64 * 4 * 4;
+	u8 *cur = kunit_kzalloc(test, len, GFP_KERNEL);
+	int gen;
+
+	KUNIT_ASSERT_NOT_NULL(test, cur);
+	head->last_sent_frame = kunit_kzalloc(test, len, GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, head->last_sent_frame);
+	head->width = 64;
+	head->height = 4;
+	head->last_sent_valid = true;
+	head->last_sent_gen = atomic_read(&head->stream_gen);
+
+	t6_compute_frame_damage(head, cur, &dmg);
+	KUNIT_EXPECT_FALSE(test, dmg.full_frame);
+	KUNIT_EXPECT_EQ(test, dmg.num_ranges, 0);
+	cur[64 * 4 * 2] = 1;			/* row 2 */
+	t6_compute_frame_damage(head, cur, &dmg);
+	KUNIT_EXPECT_FALSE(test, dmg.full_frame);
+	KUNIT_EXPECT_EQ(test, dmg.num_ranges, 1);
+	cur[64 * 4 * 2] = 0;
+
+	/* the same picture again after a restart goes out whole */
+	gen = atomic_read(&head->stream_gen);
+	t6_reset_head_stream_state(head);
+	t6_compute_frame_damage(head, cur, &dmg);
+	KUNIT_EXPECT_TRUE(test, dmg.full_frame);
+
+	/* a send that ended after the restart, but belongs to the old stream */
+	head->last_sent_gen = gen;
+	head->last_sent_valid = true;
+	t6_compute_frame_damage(head, cur, &dmg);
+	KUNIT_EXPECT_TRUE(test, dmg.full_frame);
+
+	head->last_sent_gen = atomic_read(&head->stream_gen);
+	t6_compute_frame_damage(head, cur, &dmg);
+	KUNIT_EXPECT_FALSE(test, dmg.full_frame);
+}
+
+/* A cached frame is only resent in the mode it was made for. */
+static void t6_test_cached_frame_current(struct kunit *test)
+{
+	struct t6_head *head = t6_test_head(test);
+
+	head->transport = T6_HEAD_TRANSPORT_NV12;
+	head->width = 1920;
+	head->height = 1200;
+	KUNIT_EXPECT_TRUE(test, t6_cached_frame_current(head));	/* not recorded */
+	head->last_frame_w = 2560;
+	head->last_frame_h = 1440;
+	KUNIT_EXPECT_FALSE(test, t6_cached_frame_current(head));
+	head->last_frame_w = 1920;
+	KUNIT_EXPECT_FALSE(test, t6_cached_frame_current(head));
+	head->last_frame_h = 1200;
+	KUNIT_EXPECT_TRUE(test, t6_cached_frame_current(head));
+}
+
 /* NV12 picture for a w x h head: Y rows, then one UV row per row pair. */
 static u8 *t6_test_nv12(struct kunit *test, int w, int h)
 {
@@ -596,6 +661,8 @@ static struct kunit_case t6_drv_test_cases[] = {
 	KUNIT_CASE(t6_test_model_table),
 	KUNIT_CASE(t6_test_vram_layout),
 	KUNIT_CASE(t6_test_frame_fits),
+	KUNIT_CASE(t6_test_restart_sends_whole_frame),
+	KUNIT_CASE(t6_test_cached_frame_current),
 	KUNIT_CASE(t6_test_diff_bands),
 	KUNIT_CASE(t6_test_fill_rect),
 	KUNIT_CASE(t6_test_pack_smaller_fb),

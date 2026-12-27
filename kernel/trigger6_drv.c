@@ -1262,6 +1262,12 @@ static void t6_cancel_head_activity(struct t6_device *t6)
 
 static void t6_reset_head_stream_state(struct t6_head *head)
 {
+	/*
+	 * The next frame must go out whole, also when it equals the last one
+	 * sent before the restart: a monitor that is connected again gets the
+	 * same desktop, which was skipped as unchanged (issue #1).
+	 */
+	atomic_inc(&head->stream_gen);
 	if (head->fb_slot_count > 1)
 		head->fb_slot_index = 1;
 	else
@@ -2648,7 +2654,8 @@ static void t6_compute_frame_damage(struct t6_head *head,
 	dmg->num_ranges = 0;
 	dmg->full_frame = true;
 
-	if (!ref || !head->last_sent_valid)
+	if (!ref || !head->last_sent_valid ||
+	    head->last_sent_gen != atomic_read(&head->stream_gen))
 		return;
 
 	dmg->full_frame = false;
@@ -2854,6 +2861,8 @@ static int t6_send_frame_raw(struct t6_device *t6, struct t6_head *head,
 		} else {
 			memcpy(head->last_sent_frame, src, frame_size);
 		}
+		/* io_lock held: no restart since this frame went out */
+		head->last_sent_gen = atomic_read(&head->stream_gen);
 		head->last_sent_valid = true;
 	}
 
@@ -3712,6 +3721,8 @@ sent:
 	}
 	/* The cached header points into this slot: resend it to the same slot. */
 	head->last_frame_addr = fb_addr;
+	head->last_frame_w = head->width;
+	head->last_frame_h = head->height;
 	t6_arm_keepalive(head);
 
 out:
@@ -4148,6 +4159,7 @@ static void t6_reprobe_work(struct work_struct *work)
 	unsigned long fault_wait = 0;
 	unsigned int recovered = 0;
 	unsigned int reconnected = 0;
+	unsigned int restarted = 0;
 	bool any_new_connection = false;
 	bool changed = false;
 	unsigned int idx;
@@ -4251,12 +4263,15 @@ static void t6_reprobe_work(struct work_struct *work)
 
 	if (any_new_connection) {
 		ret = t6_chip_init(t6, false);
-		if (ret < 0)
+		if (ret < 0) {
 			dev_warn(&t6->udev->dev,
 				 "Deferred chip re-init failed after late head detection: %d\n",
 				 ret);
-		else
+		} else {
 			changed = true;
+			/* every connected output, not only the new one */
+			restarted = t6->init_mask;
+		}
 	}
 
 	for (idx = 0; idx < t6->output_count; idx++) {
@@ -4296,12 +4311,14 @@ static void t6_reprobe_work(struct work_struct *work)
 	 * keepalive the monitor showed whatever the chip's frame slots held
 	 * until the desktop redrew (a half-garbled picture after an HDMI
 	 * replug, seen once). The cached frame goes out RESET-flagged, as
-	 * for event 0x10.
+	 * for event 0x10. The chip init restarts the other output too, so its
+	 * picture is put back as well; when the desktop changed that output's
+	 * mode meanwhile, t6_frame_work() drops the cached frame.
 	 */
 	for (idx = 0; idx < t6->output_count; idx++) {
 		struct t6_head *head = t6_get_head(t6, idx);
 
-		if (((recovered | reconnected) & BIT(idx)) &&
+		if (((recovered | reconnected | restarted) & BIT(idx)) &&
 		    READ_ONCE(head->crtc_active))
 			t6_resend_last_frame(head);
 	}
@@ -4334,6 +4351,19 @@ static void t6_frame_defer_work(struct work_struct *work)
 	t6_queue_head_tx_work(head);
 }
 
+/*
+ * The cached frame still fits the output's mode (io_lock held). A desktop
+ * that rearranges its monitors after a hotplug can change the mode between
+ * caching and resending; it draws a whole new picture then.
+ */
+static bool t6_cached_frame_current(const struct t6_head *head)
+{
+	if (head->transport != T6_HEAD_TRANSPORT_NV12 || !head->last_frame_w)
+		return true;
+	return head->last_frame_w == head->width &&
+	       head->last_frame_h == head->height;
+}
+
 static void t6_frame_work(struct work_struct *work)
 {
 	struct t6_head *head = container_of(work, struct t6_head, tx_work);
@@ -4349,6 +4379,7 @@ static void t6_frame_work(struct work_struct *work)
 	u64 queued_ns = 0;
 	u64 queue_wait_ns;
 	struct t6_frame_damage damage;
+	int stream_gen;
 
 	atomic64_inc(&t6->metrics.tx_work_runs);
 	if (READ_ONCE(t6->io_faulted) || READ_ONCE(head->io_faulted))
@@ -4438,6 +4469,14 @@ static void t6_frame_work(struct work_struct *work)
 		mutex_unlock(&t6->io_lock);
 		return;
 	}
+	if (keepalive_due && !t6_cached_frame_current(head)) {
+		drm_dev_exit(idx);
+		mutex_unlock(&t6->io_lock);
+		t6_queue_next_pending_head(t6);
+		return;
+	}
+	/* under io_lock: the stream this frame belongs to */
+	stream_gen = atomic_read(&head->stream_gen);
 	if (!keepalive_due && queued_ns) {
 		queue_wait_ns = ktime_get_ns() - queued_ns;
 		t6_metrics_record_timing(&head->metrics.queue_wait_samples,
@@ -4507,6 +4546,8 @@ static void t6_frame_work(struct work_struct *work)
 		u32 frame_size = stride * head->height;
 
 		memcpy(head->last_sent_frame, head->tx_front, frame_size);
+		/* not io_lock: a restart since the send makes this one stale */
+		head->last_sent_gen = stream_gen;
 		head->last_sent_valid = true;
 	}
 
@@ -4693,6 +4734,7 @@ static void t6_crtc_atomic_enable(struct drm_crtc *crtc,
 				head->height = new_h;
 				head->refresh = new_r;
 				head->last_sent_valid = false;
+				atomic_inc(&head->stream_gen);
 				mutex_unlock(&t6->tx_lock);
 				dev_info(&t6->udev->dev,
 					 "Output %u: mode changed to %dx%d@%d\n",

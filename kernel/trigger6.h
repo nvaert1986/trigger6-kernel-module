@@ -488,6 +488,13 @@ struct t6_head {
 	/* Damage tracking: last-sent frame for row-level diffing (raw and NV12 heads) */
 	u8 *last_sent_frame;
 	bool last_sent_valid;
+	/*
+	 * Counts restarts of this output's stream (chip init, fault recovery,
+	 * mode set). last_sent_frame only counts as "already on the monitor"
+	 * when it was sent in the current stream.
+	 */
+	atomic_t stream_gen;
+	int last_sent_gen;
 	/* t6_pack_xrgb8888_tight reported a picture smaller than the head (tx_lock) */
 	bool fb_small_logged;
 
@@ -521,6 +528,8 @@ struct t6_head {
 	u8 *last_jpeg_data;
 	u32 last_frame_addr;	/* VRAM address the cached frame was written to */
 	size_t last_jpeg_len;
+	/* Mode the cached NV12 frame was made for; 0 = not recorded */
+	int last_frame_w, last_frame_h;
 	size_t last_jpeg_cap;
 	int io_last_error;
 };
