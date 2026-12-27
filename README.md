@@ -25,7 +25,7 @@ hardware. See
 > most 2048x1152. **2560x1440 @ 60 Hz works on a JCA365** (1.3.0-beta1, [issue #1](https://github.com/nvaert1986/trigger6-kernel-module/issues/1));
 > 3840x2160 and a large mode together with a second monitor are not tested yet. New in beta2: a monitor that is
 > connected again gets a fresh picture (items 85 and 86). **1.2.1 remains the latest stable release;** to go back, see
-> the [1.3.0-beta2 entry](#130-beta2-unreleased). Reports, good or bad, are welcome in an [issue](https://github.com/nvaert1986/trigger6-kernel-module/issues).
+> the [1.3.0-beta2 entry](#130-beta2-2026-12-27). Reports, good or bad, are welcome in an [issue](https://github.com/nvaert1986/trigger6-kernel-module/issues).
 
 > **New in 1.2.2-beta1 (pre-release, also in 1.3.0-beta1): the j5create JCA365 dual HDMI adapter (`0711:561a`) and
 > review fixes.** The driver binds to the JCA365 by itself, with both outputs, tested by a user on Fedora 45
@@ -696,11 +696,13 @@ For example `modprobe trigger6 quirks=0711:561a:f`, or permanently in `/etc/modp
 
 ## Changelog
 
-### 1.3.0-beta2 (unreleased)
+### 1.3.0-beta2 (2026-12-27)
 
 **Pre-release, experimental: two fixes for reconnected monitors.** 1.2.1 remains the latest stable release. Everything
 else is as in 1.3.0-beta1, including how to install it; the helper did not change. **Going back** works as described
 there, with `trigger6/1.3.0-beta2` for a manual DKMS install.
+
+Packages: [1.3.0-beta2 release page](https://github.com/nvaert1986/trigger6-kernel-module/releases/tag/v1.3.0-beta2).
 
 84. **Governance and design:** [GOVERNANCE.md](GOVERNANCE.md) (members, roles, access to sensitive resources),
     [docs/dependencies.md](docs/dependencies.md) (how dependencies are selected, obtained and tracked) and
