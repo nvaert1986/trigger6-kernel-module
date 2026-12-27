@@ -5601,7 +5601,7 @@ static const struct drm_driver t6_drm_driver = {
 	.desc = DRIVER_DESC,
 #ifdef T6_HAVE_DRM_DRIVER_DATE
 	/* 6.10 and older warn once when DRM_IOCTL_VERSION finds no date */
-	.date = "20261217",
+	.date = "20261227",
 #endif
 	.major = 1,
 	.minor = 0,
@@ -6424,7 +6424,7 @@ MODULE_AUTHOR("Authentra / Ralph Friedman");
 MODULE_DESCRIPTION(DRIVER_DESC);
 MODULE_LICENSE("GPL");
 
-MODULE_VERSION("1.3.0-beta1");
+MODULE_VERSION("1.3.0-beta2");
 
 #ifdef T6_KUNIT
 #include "tests/trigger6_drv_kunit.c"
